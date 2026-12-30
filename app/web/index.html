@@ -1,62 +1,121 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tinyasr on device</title>
+<meta name="color-scheme" content="dark">
+<title>tinyasr 本地语音识别</title>
 <style>
 :root {
-  --bg: #f6f6f4; --surface: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --faint: #a3a39d; --line: #e4e3df;
-  --accent: #2f6fde; --live: #c23b2b; --hl: #fff1b8;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #151514; --surface: #1e1e1c; --text: #ececea; --muted: #a3a39d; --faint: #6b6b66; --line: #2e2e2b;
-          --accent: #6b9cf0; --live: #e06a5b; --hl: #4a4220; }
+  color-scheme: dark;
+  --bg: #0d0f14; --panel: #161a22; --panel2: #1c212c; --line: #242a36; --line2: #333b4c;
+  --text: #eef1f7; --muted: #98a1b3; --faint: #6a7387;
+  --accent: #6d8bff; --accent2: #9a6dff; --live: #f0544c; --hl: rgba(109,139,255,.32);
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
-h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
-a { color: var(--accent); }
-.sub { color: var(--muted); font-size: 13px; }
-.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 12px; }
-button, select, label.file { max-width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
-button, label.file { cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.on { background: var(--live); border-color: var(--live); color: #fff; }
-button:disabled, select:disabled { opacity: .5; cursor: default; }
+html { height: 100%; }
+body { min-height: 100%; margin: 0; color: var(--text);
+  background: radial-gradient(1000px 460px at 12% -10%, rgba(109,139,255,.16), transparent 62%),
+              radial-gradient(900px 420px at 100% -4%, rgba(154,109,255,.12), transparent 60%), var(--bg);
+  font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: 30px 22px 56px; }
+header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+.logo { width: 46px; height: 46px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 13px;
+  background: linear-gradient(135deg, #6d8bff, #9a6dff); box-shadow: 0 10px 26px rgba(109,139,255,.35); }
+.logo svg { width: 24px; height: 24px; display: block; }
+h1 { font-size: 21px; font-weight: 600; letter-spacing: .2px; line-height: 1.25; margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+h1 small { font-size: 11px; font-weight: 600; color: #aebfff; background: rgba(109,139,255,.14); border: 1px solid rgba(109,139,255,.32); padding: 2px 9px; border-radius: 99px; letter-spacing: .6px; }
+.sub { color: var(--muted); font-size: 12.5px; margin: 5px 0 0; }
+.sub a { color: var(--accent); text-decoration: none; }
+.sub a:hover { text-decoration: underline; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 14px; padding: 12px; margin: 0 0 14px; box-shadow: 0 12px 32px rgba(0,0,0,.28); }
+button, select, label.file { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line2);
+  border-radius: 10px; padding: 9px 14px; transition: background .15s, border-color .15s, box-shadow .15s; }
+button, label.file { cursor: pointer; -webkit-user-select: none; user-select: none; }
+button:hover:not(:disabled), label.file:hover { background: #232a37; border-color: #3f4a60; }
+select:hover:not(:disabled) { background-color: #232a37; border-color: #3f4a60; }
+button:active:not(:disabled), label.file:active { transform: translateY(1px); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled, select:disabled { opacity: .45; cursor: not-allowed; }
+#mic { display: inline-flex; align-items: center; font-weight: 600; padding: 9px 20px; }
+#mic::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; margin-right: 9px; display: inline-block; box-shadow: 0 0 0 3px rgba(255,255,255,.2); }
+button.primary { background: linear-gradient(135deg, #6d8bff, #916dff); border-color: transparent; color: #fff; box-shadow: 0 8px 20px rgba(109,139,255,.30); }
+button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #7f99ff, #a07dff); border-color: transparent; }
+button.on { background: linear-gradient(135deg, #f0544c, #d8423c); border-color: transparent; color: #fff; box-shadow: 0 8px 20px rgba(240,84,76,.30); }
+button.on:hover:not(:disabled) { background: linear-gradient(135deg, #ff625a, #e34a43); border-color: transparent; }
+button.on::before { border-radius: 2px; }
+select { -webkit-appearance: none; appearance: none; padding-right: 34px; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2398a1b3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 12px 12px; }
+select option { background: #1c212c; color: #eef1f7; }
+#model { flex: 1 1 240px; min-width: 0; }
+#lang { flex: 0 1 160px; min-width: 110px; }
+#lang[hidden] { display: none; }
+label.file { display: inline-flex; align-items: center; }
+label.file::before { content: ""; width: 14px; height: 14px; margin-right: 8px; opacity: .9;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 10.5V2.8M4.8 5.6 8 2.4l3.2 3.2M2.5 10.2v2.1c0 .7.5 1.2 1.2 1.2h8.6c.7 0 1.2-.5 1.2-1.2v-2.1' fill='none' stroke='%2398a1b3' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center/contain; }
 label.file input { display: none; }
-#status { color: var(--muted); font-size: 13px; min-height: 20px; margin: 8px 0; }
-#lid { color: var(--muted); font-size: 12px; margin: -4px 0 8px; font-variant-numeric: tabular-nums; }
-#player { width: 100%; margin: 8px 0; display: none; max-height: 360px; border-radius: 8px; }
-#dl { position: sticky; top: 0; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
-#out { unicode-bidi: plaintext; text-align: start; /* Persian lines right-to-left, each line by its own text */ background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-height: 200px;
-       max-height: 60vh; overflow-y: auto; font-size: 17px; line-height: 1.6; white-space: pre-wrap; }
+#save[hidden] { display: none; }
+#save { border-color: rgba(109,139,255,.45); color: #c9d5ff; background: rgba(109,139,255,.10); }
+#save:hover:not(:disabled) { background: rgba(109,139,255,.20); border-color: rgba(109,139,255,.65); }
+#dl { position: sticky; top: 10px; z-index: 5; background: var(--panel); border: 1px solid var(--line2); border-radius: 12px;
+  padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px; color: var(--muted); box-shadow: 0 12px 28px rgba(0,0,0,.32); }
+#dl[hidden] { display: none; }
+#status { color: var(--muted); font-size: 13.5px; min-height: 22px; margin: 2px 2px 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+#lid { color: var(--faint); font-size: 12px; margin: 0 2px 10px; font-variant-numeric: tabular-nums; }
+#lid[hidden] { display: none; }
+#player { width: 100%; margin: 8px 0 12px; display: none; max-height: 360px; border-radius: 10px; }
+#out { unicode-bidi: plaintext; text-align: start; /* Persian lines right-to-left, each line by its own text */
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; min-height: 220px; max-height: 56vh;
+  overflow-y: auto; font-size: 18px; line-height: 1.8; white-space: pre-wrap; box-shadow: 0 12px 32px rgba(0,0,0,.24); }
+#out::-webkit-scrollbar { width: 8px; }
+#out::-webkit-scrollbar-thumb { background: #2b3242; border-radius: 99px; }
+#out::-webkit-scrollbar-track { background: transparent; }
+body.dragging #out { border-color: var(--accent); background: rgba(109,139,255,.07); }
+body.dragging .bar { border-color: rgba(109,139,255,.45); }
+.empty { color: var(--faint); font-size: 14px; line-height: 2; }
 .tail { color: var(--muted); }
-.w.click { cursor: pointer; border-radius: 3px; }
+.w.click { cursor: pointer; border-radius: 5px; }
+.w.click:hover { background: rgba(109,139,255,.16); }
 .w.now { background: var(--hl); }
-.empty { color: var(--faint); font-size: 15px; }
-progress { width: 160px; height: 8px; vertical-align: middle; }
+progress { -webkit-appearance: none; appearance: none; width: 170px; height: 6px; border-radius: 99px; overflow: hidden; background: #262c38; border: none; vertical-align: middle; }
+progress::-webkit-progress-bar { background: #262c38; border-radius: 99px; }
+progress::-webkit-progress-value { background: linear-gradient(90deg, #6d8bff, #9a6dff); border-radius: 99px; }
+@media (max-width: 640px) {
+  main { padding: 20px 14px 44px; }
+  .bar { padding: 10px; }
+  #mic { flex: 1 1 100%; justify-content: center; }
+  #model { flex: 1 1 100%; }
+  #lang { flex: 1 1 100%; }
+  #out { font-size: 16.5px; padding: 14px 16px; min-height: 180px; }
+}
 </style>
 </head>
 <body>
 <main>
-  <h1>tinyasr on device</h1>
-  <div class="sub">Speech recognition running in this page (WebAssembly): no audio leaves the device.
-    <a href="https://github.com/dkaraush/tinyasr">tinyasr</a></div>
-  <div class="bar">
-    <button id="mic" class="primary" disabled>● Record</button>
-    <select id="model" disabled></select>
-    <select id="lang" disabled></select>
-    <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
-    <button id="clear" disabled>Clear</button>
-    <button id="save" hidden>Save audio</button>
-  </div>
+  <header>
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></span>
+    <div>
+      <h1>tinyasr 本地语音识别 <small>离线 · WASM</small></h1>
+      <p class="sub">语音识别完全在本页面内运行（WebAssembly），音频不会离开你的设备 · <a href="https://github.com/dkaraush/tinyasr" target="_blank" rel="noreferrer">tinyasr 开源项目</a></p>
+    </div>
+  </header>
+  <section class="bar">
+    <button id="mic" class="primary" disabled>录音</button>
+    <select id="model" disabled title="识别模型（语种）"></select>
+    <select id="lang" disabled title="识别语种"></select>
+    <label class="file" id="filebtn" title="选择音频或视频文件进行转写">选择文件…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
+    <button id="clear" disabled>清空</button>
+    <button id="save" hidden>保存音频</button>
+  </section>
   <div id="dl" hidden></div>
-  <div id="status">Loading…</div>
+  <div id="status">正在加载…</div>
   <div id="lid" hidden></div>
   <video id="player" controls></video>
-  <div id="out"><span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span></div>
+  <div id="out"><span class="empty">转写结果会显示在这里。<br>点击「录音」开始说话，或把音频 / 视频文件拖到页面上。</span></div>
 </main>
 
 <script id="threads-src" type="text/plain">
@@ -277,77 +336,77 @@ const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", 
 const BASE = "../models/";
 // langs: what the page offers; English only in en-ru-uk (the other models still write English words said inside their speech)
 const MODELS = [
-  { file: "en-ru-uk.tzf", name: "English, Russian, Ukrainian", langs: ["en", "ru", "uk"], mb: 33.4 },
-  { file: "en-es-it-pt.tzf", name: "Spanish, Italian, Portuguese", langs: ["es", "it", "pt"], mb: 32.2 },
-  { file: "uz.tzf", name: "Uzbek", langs: ["uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], mb: 34.2 },
+  { file: "en-ru-uk.tzf", name: "英语 · 俄语 · 乌克兰语", langs: ["en", "ru", "uk"], mb: 33.4 },
+  { file: "en-es-it-pt.tzf", name: "西班牙语 · 意大利语 · 葡萄牙语", langs: ["es", "it", "pt"], mb: 32.2 },
+  { file: "uz.tzf", name: "乌兹别克语", langs: ["uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], mb: 34.2 },
   // Persian v2 (TZF7, tinyasr 9: Zapformer c6 NO LSTM, ZWNJ-preserving + colloquial Neyshekar + native English code-switching)
-  { file: "fa.tzf", name: "Persian", langs: ["fa"], mb: 35.8 },
-  { file: "en-km.tzf", name: "Khmer", langs: ["km"], mb: 30.1 },
+  { file: "fa.tzf", name: "波斯语", langs: ["fa"], mb: 35.8 },
+  { file: "en-km.tzf", name: "高棉语", langs: ["km"], mb: 30.1 },
   // Arabic (TZF7, tinyasr 7: per-dialect decoder + ultra-soft VAD thresholds 0.10 / 0.06); English / French words inside
-  { file: "ar.tzf", name: "Arabic (standard + 11 dialects)", langs: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"], mb: 31.3 },
+  { file: "ar.tzf", name: "阿拉伯语（标准语 + 11 种方言）", langs: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"], mb: 31.3 },
   // Indonesian + Malay (TZF4: the code also sets the decoder, so each is written its own way: karena / kerana); English words inside kept
-  { file: "id-ms.tzf", name: "Indonesian, Malay", langs: ["id", "ms"], mb: 31.3 },
+  { file: "id-ms.tzf", name: "印度尼西亚语 · 马来语", langs: ["id", "ms"], mb: 31.3 },
   // French + German (TZF5, tinyasr 5: no English block, so each language keeps to its own pieces); English words and brands inside kept
-  { file: "fr-de.tzf", name: "French, German", langs: ["fr", "de"], mb: 32.3 },
+  { file: "fr-de.tzf", name: "法语 · 德语", langs: ["fr", "de"], mb: 32.3 },
   // Chinese (TZF6, tinyasr 6: one timed unit per character, its own sentence ends 。？！): Simplified (zh-Hans) and Traditional
   // (zh-Hant) from the same audio, the words as said; English words inside kept
-  { file: "zh.tzf", name: "Chinese (Simplified, Traditional)", langs: ["zh-Hans", "zh-Hant"], mb: 37.2 },
+  { file: "zh.tzf", name: "中文（简体 / 繁体）", langs: ["zh-Hans", "zh-Hant"], mb: 37.2 },
   // Turkish + Azerbaijani (TZF4: per-language decoder, so each keeps its own orthography and conventions); English words inside kept
-  { file: "tr-az.tzf", name: "Turkish, Azerbaijani", langs: ["tr", "az"], mb: 31.3 },
+  { file: "tr-az.tzf", name: "土耳其语 · 阿塞拜疆语", langs: ["tr", "az"], mb: 31.3 },
   // Hindi + Marathi + Urdu (TZF6: 5 codes — hi/mr with inline English & ".", hi-Deva/mr-Deva pure Devanagari with "।", ur Nastaliq with "۔" & inline English)
-  { file: "hi-mr-ur.tzf", name: "Hindi, Marathi, Urdu", langs: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"], mb: 31.8 },
+  { file: "hi-mr-ur.tzf", name: "印地语 · 马拉地语 · 乌尔都语", langs: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"], mb: 31.8 },
   // Polish + Czech + Slovak (TZF6: strict per-language diacritic isolation via own.json + Central European quotes/ITN + inline English tech/brands)
-  { file: "pl-cs-sk.tzf", name: "Polish, Czech, Slovak", langs: ["pl", "cs", "sk"], mb: 31.8 },
+  { file: "pl-cs-sk.tzf", name: "波兰语 · 捷克语 · 斯洛伐克语", langs: ["pl", "cs", "sk"], mb: 31.8 },
   // South Slavic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict per-code script/diacritic isolation + dual-script Serbian Cyrillic/Latin)
-  { file: "bg-sr-hr-bs-sl-mk.tzf", name: "Bulgarian, Serbian, Croatian, Bosnian, Slovenian, Macedonian", langs: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"], mb: 35.8 },
+  { file: "bg-sr-hr-bs-sl-mk.tzf", name: "保加利亚语 · 塞尔维亚语 · 克罗地亚语 · 波斯尼亚语 · 斯洛文尼亚语 · 马其顿语", langs: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"], mb: 35.8 },
   // Korean (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Hangul + inline English tech/brands + ITN)
-  { file: "ko.tzf", name: "Korean", langs: ["ko"], mb: 36.0 },
+  { file: "ko.tzf", name: "韩语", langs: ["ko"], mb: 36.0 },
   // Vietnamese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, full diacritics + native English code-switching + ITN)
-  { file: "vi.tzf", name: "Vietnamese", langs: ["vi"], mb: 35.1 },
+  { file: "vi.tzf", name: "越南语", langs: ["vi"], mb: 35.1 },
   // Germanic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, dual Norwegian Bokmål/Nynorsk + strict diacritic isolation + native English CS)
-  { file: "nl-sv-no-da-is-af.tzf", name: "Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans", langs: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"], mb: 36.5 },
+  { file: "nl-sv-no-da-is-af.tzf", name: "荷兰语 · 瑞典语 · 挪威语 · 丹麦语 · 冰岛语 · 南非荷兰语", langs: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"], mb: 36.5 },
   // Japanese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 3 writing systems: Standard, Pure Hiragana, Pure Katakana + native English CS)
-  { file: "ja.tzf", name: "Japanese (Standard, Hiragana, Katakana)", langs: ["ja", "ja-Hira", "ja-Kana"], mb: 37.0 },
+  { file: "ja.tzf", name: "日语（标准 / 平假名 / 片假名）", langs: ["ja", "ja-Hira", "ja-Kana"], mb: 37.0 },
   // Hebrew (TZF7, tinyasr 9: Zapformer c6 NO LSTM, unvocalized Modern Hebrew + native English CS + ITN)
-  { file: "he.tzf", name: "Hebrew", langs: ["he"], mb: 36.1 },
+  { file: "he.tzf", name: "希伯来语", langs: ["he"], mb: 36.1 },
   // Kazakh + Kyrgyz (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict Cyrillic isolation + native Russian & English code-switching)
-  { file: "kk-ky.tzf", name: "Kazakh, Kyrgyz", langs: ["kk", "ky"], mb: 36.0 },
+  { file: "kk-ky.tzf", name: "哈萨克语 · 吉尔吉斯语", langs: ["kk", "ky"], mb: 36.0 },
   // Thai + Lao (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Thai & Lao scripts + native English code-switching)
-  { file: "th-lo.tzf", name: "Thai, Lao", langs: ["th", "lo"], mb: 35.1 },
+  { file: "th-lo.tzf", name: "泰语 · 老挝语", langs: ["th", "lo"], mb: 35.1 },
   // Burmese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Myanmar script + native English code-switching)
-  { file: "my.tzf", name: "Burmese", langs: ["my"], mb: 34.2 },
+  { file: "my.tzf", name: "缅甸语", langs: ["my"], mb: 34.2 },
   // East Indic + Sinhala (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 6 scripts: Gujarati, Bengali, Gurmukhi, Sinhala, Odia, Assamese + native English CS)
-  { file: "gu-bn-pa-si-or-as.tzf", name: "Gujarati, Bengali, Punjabi, Sinhala, Odia, Assamese", langs: ["gu", "bn", "pa", "si", "or", "as"], mb: 36.5 },
+  { file: "gu-bn-pa-si-or-as.tzf", name: "古吉拉特语 · 孟加拉语 · 旁遮普语 · 僧伽罗语 · 奥里亚语 · 阿萨姆语", langs: ["gu", "bn", "pa", "si", "or", "as"], mb: 36.5 },
   // Dravidian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 4 scripts: Tamil, Telugu, Kannada, Malayalam + native English CS)
-  { file: "ta-te-kn-ml.tzf", name: "Tamil, Telugu, Kannada, Malayalam", langs: ["ta", "te", "kn", "ml"], mb: 37.0 },
+  { file: "ta-te-kn-ml.tzf", name: "泰米尔语 · 泰卢固语 · 卡纳达语 · 马拉雅拉姆语", langs: ["ta", "te", "kn", "ml"], mb: 37.0 },
   // Uralic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Hungarian, Finnish, Estonian + native English CS)
-  { file: "hu-fi-et.tzf", name: "Hungarian, Finnish, Estonian", langs: ["hu", "fi", "et"], mb: 36.2 },
+  { file: "hu-fi-et.tzf", name: "匈牙利语 · 芬兰语 · 爱沙尼亚语", langs: ["hu", "fi", "et"], mb: 36.2 },
   // Romanian + Albanian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict per-language blocks + native English CS)
-  { file: "ro-sq.tzf", name: "Romanian, Albanian", langs: ["ro", "sq"], mb: 35.1 },
+  { file: "ro-sq.tzf", name: "罗马尼亚语 · 阿尔巴尼亚语", langs: ["ro", "sq"], mb: 35.1 },
   // Greek (TZF7, tinyasr 9: Zapformer c6 NO LSTM, full monotonic Greek + final sigma + native English CS)
-  { file: "el.tzf", name: "Greek", langs: ["el"], mb: 34.2 },
+  { file: "el.tzf", name: "希腊语", langs: ["el"], mb: 34.2 },
   // Georgian + Armenian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict per-language blocks + GigaAM-Multi-v2 labels + native English CS)
-  { file: "ka-hy.tzf", name: "Georgian, Armenian", langs: ["ka", "hy"], mb: 35.1 },
+  { file: "ka-hy.tzf", name: "格鲁吉亚语 · 亚美尼亚语", langs: ["ka", "hy"], mb: 35.1 },
   // Cantonese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Traditional HK Cantonese + colloquial + formal + native English CS)
-  { file: "yue.tzf", name: "Cantonese", langs: ["yue"], mb: 37.9 },
+  { file: "yue.tzf", name: "粤语", langs: ["yue"], mb: 37.9 },
   // Baltic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Lithuanian + Latvian + native English CS)
-  { file: "lt-lv.tzf", name: "Lithuanian, Latvian", langs: ["lt", "lv"], mb: 35.1 },
+  { file: "lt-lv.tzf", name: "立陶宛语 · 拉脱维亚语", langs: ["lt", "lv"], mb: 35.1 },
   // Kurdish (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Kurmanji Hawar Latin + Sorani Arabic + native English CS)
-  { file: "ku.tzf", name: "Kurdish (Kurmanji, Sorani)", langs: ["ku-Kurmanji", "ku-Sorani"], mb: 35.1 },
+  { file: "ku.tzf", name: "库尔德语（库尔曼吉 / 索拉尼）", langs: ["ku-Kurmanji", "ku-Sorani"], mb: 35.1 },
   // Tatar + Bashkir (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict Cyrillic isolation + GigaAM-Multi-v2 labels + Russian & English CS)
-  { file: "tt-ba.tzf", name: "Tatar, Bashkir", langs: ["tt", "ba"], mb: 36.0 },
+  { file: "tt-ba.tzf", name: "鞑靼语 · 巴什基尔语", langs: ["tt", "ba"], mb: 36.0 },
   // Mongolian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Cyrillic ө/ү + English & Russian CS)
-  { file: "mn.tzf", name: "Mongolian", langs: ["mn"], mb: 35.0 },
+  { file: "mn.tzf", name: "蒙古语", langs: ["mn"], mb: 35.0 },
   // Tajik (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Cyrillic ғ/ӣ/қ/ӯ/ҳ/ҷ + Russian & English CS)
-  { file: "tg.tzf", name: "Tajik", langs: ["tg"], mb: 35.0 },
+  { file: "tg.tzf", name: "塔吉克语", langs: ["tg"], mb: 35.0 },
   // Turkmen (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Latin ä/ç/ž/ň/ö/ş/ü/ý + Russian & English CS)
-  { file: "tk.tzf", name: "Turkmen", langs: ["tk"], mb: 35.0 },
+  { file: "tk.tzf", name: "土库曼语", langs: ["tk"], mb: 35.0 },
   // Amharic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Ge'ez fidel + Ethiopic punctuation + native English CS)
-  { file: "am.tzf", name: "Amharic", langs: ["am"], mb: 35.0 },
+  { file: "am.tzf", name: "阿姆哈拉语", langs: ["am"], mb: 35.0 },
   // Belarusian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Cyrillic ў/і/ё + Russian & English CS)
-  { file: "be.tzf", name: "Belarusian", langs: ["be"], mb: 35.1 },
+  { file: "be.tzf", name: "白俄罗斯语", langs: ["be"], mb: 35.1 },
   // Bengali (TZF7, tinyasr 9: Zapformer c6 NO LSTM, dedicated 3.3k h SraVaani+OmiKhan+Gemma4 + native English CS)
-  { file: "bn.tzf", name: "Bengali", langs: ["bn"], mb: 34.2 },
+  { file: "bn.tzf", name: "孟加拉语", langs: ["bn"], mb: 34.2 },
 ];
 // fetches name.gz, or name itself when there's no .gz
 async function fetchModelFile(name) {
@@ -363,7 +422,7 @@ async function gunzip(buf) {
   if (b[0] !== 0x1f || b[1] !== 0x8b) return buf;
   return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 }
-const NAMES = { en: "English", ru: "Русский", uk: "Українська", es: "Español", it: "Italiano", pt: "Português", uz: "Oʻzbekcha", fa: "فارسی", km: "ខ្មែរ", ar: "العربية", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fr: "Français", de: "Deutsch", zh: "中文", tr: "Türkçe", az: "Azərbaycan dili", hi: "हिन्दी", mr: "मराठी", ur: "اردو", pl: "Polski", cs: "Čeština", sk: "Slovenčina", bg: "Български", sr: "Српски", sr_latn: "Srpski (Latinica)", hr: "Hrvatski", bs: "Bosanski", sl: "Slovenščina", mk: "Македонски", gu: "ગુજરાતી", bn: "বাংলা", pa: "ਪੰਜਾਬੀ", si: "සිංහල", or: "ଓଡ଼ିଆ", as: "অসমীয়া", ta: "தமிழ்", te: "తెలుగు", kn: "ಕನ್ನಡ", ml: "മലയാളം", hu: "Magyar", fi: "Suomi", et: "Eesti", ro: "Română", sq: "Shqip", el: "Ελληνικά", ka: "ქართული", hy: "Հայերեն", yue: "廣東話", lt: "Lietuvių", lv: "Latviešu", ku: "Kurdî", kmr: "Kurmancî", ckb: "کوردیی ناوەندی", tt: "Татарча", ba: "Башҡортса", mn: "Монгол", tg: "Тоҷикӣ", tk: "Türkmençe", am: "አማርኛ", be: "Беларуская" };
+const NAMES = { en: "英语", ru: "俄语", uk: "乌克兰语", es: "西班牙语", it: "意大利语", pt: "葡萄牙语", uz: "乌兹别克语", fa: "波斯语", km: "高棉语", ar: "阿拉伯语", id: "印度尼西亚语", ms: "马来语", fr: "法语", de: "德语", zh: "中文", tr: "土耳其语", az: "阿塞拜疆语", hi: "印地语", mr: "马拉地语", ur: "乌尔都语", pl: "波兰语", cs: "捷克语", sk: "斯洛伐克语", bg: "保加利亚语", sr: "塞尔维亚语", sr_latn: "塞尔维亚语（拉丁）", hr: "克罗地亚语", bs: "波斯尼亚语", sl: "斯洛文尼亚语", mk: "马其顿语", gu: "古吉拉特语", bn: "孟加拉语", pa: "旁遮普语", si: "僧伽罗语", or: "奥里亚语", as: "阿萨姆语", ta: "泰米尔语", te: "泰卢固语", kn: "卡纳达语", ml: "马拉雅拉姆语", hu: "匈牙利语", fi: "芬兰语", et: "爱沙尼亚语", ro: "罗马尼亚语", sq: "阿尔巴尼亚语", el: "希腊语", ka: "格鲁吉亚语", hy: "亚美尼亚语", yue: "粤语", lt: "立陶宛语", lv: "拉脱维亚语", ku: "库尔德语", kmr: "库尔德语（库尔曼吉）", ckb: "库尔德语（索拉尼）", tt: "鞑靼语", ba: "巴什基尔语", mn: "蒙古语", tg: "塔吉克语", tk: "土库曼语", am: "阿姆哈拉语", be: "白俄罗斯语", he: "希伯来语", kk: "哈萨克语", ky: "吉尔吉斯语", th: "泰语", lo: "老挝语", my: "缅甸语", vi: "越南语", nl: "荷兰语", sv: "瑞典语", no: "挪威语", nn: "新挪威语", da: "丹麦语", is: "冰岛语", af: "南非荷兰语" };
 // Auto-detect: the model each language is recognized with (en, ru: the en-ru-uk model). tinylid v14 (60 classes, 2026-11-23)
 // knows Indonesian and Malay (-> id-ms.tzf: one model for both, so tinylid's id/ms mix-ups stay inside it and the code picks
 // the spelling), French and German (-> fr-de.tzf), Mandarin (zh -> zh.tzf, Simplified unless the Traditional variant was
@@ -411,19 +470,21 @@ const LID_MOVE = 0.4;
 // browser's script / region names when it knows each subtag ("Cyrillic"), else the subtags capitalized, joined by ", "
 // ("Latin, Russian"); an app first looks up its own string Language<Subtags> (LanguageUzLatinRussian)
 const base = t => t.split("-")[0].toLowerCase();
+// 语种变体（如 zh-Hans、ja-Hira）的中文写法
+const VARIANTS = { "zh-Hans": "简体", "zh-Hant": "繁体", "ja-Hira": "平假名", "ja-Kana": "片假名",
+  "uz-Cyrl": "西里尔", "uz-Latn": "拉丁", "uz-Latin-Russian": "拉丁 / 俄语", "hi-Deva": "天城文", "mr-Deva": "天城文",
+  "ku-Kurmanji": "库尔曼吉", "ku-Sorani": "索拉尼", "no-Bokmål": "博克马尔", "no-Nynorsk": "新挪威",
+  "ar-EG": "埃及", "ar-Levantine": "黎凡特", "ar-Gulf": "海湾", "ar-IQ": "伊拉克", "ar-MA": "摩洛哥",
+  "ar-DZ": "阿尔及利亚", "ar-TN": "突尼斯", "ar-LY": "利比亚", "ar-SD": "苏丹", "ar-YE": "也门", "ar-MR": "毛里塔尼亚" };
 function variantName(tag) {
-  const p = tag.split("-").slice(1);
-  if (!p.length) return null;
-  const ui = navigator.language || "en";
-  const dn = type => { try { return new Intl.DisplayNames([ui], { type, fallback: "none" }); } catch { return null; } };
-  const known = p.map(s => { try { return /^[A-Za-z]{4}$/.test(s) ? dn("script")?.of(s) : /^([A-Za-z]{2}|\d{3})$/.test(s) ? dn("region")?.of(s) : undefined; } catch { return undefined; } });
-  const cap = s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-  return (known.every(Boolean) ? known.map(s => s.charAt(0).toUpperCase() + s.slice(1)) : p.map(cap)).join(", ");
+  const rest = tag.split("-").slice(1).join("-");
+  if (!rest) return null;
+  return VARIANTS[tag] || rest;
 }
 const langName = l => {
   const b = base(l), v = variantName(l);
-  const name = NAMES[b] || (() => { try { return new Intl.DisplayNames(["en"], { type: "language" }).of(b); } catch { return b; } })();
-  return v ? `${name} (${v})` : name;
+  const name = NAMES[b] || b;
+  return v ? `${name}（${v}）` : name;
 };
 const auto = () => $("model").value === "auto";
 // the model's own code for a language: tinylid's "uz" → the variant picked for it ("uz-Cyrl"; the model's first by
@@ -484,7 +545,7 @@ function engineWorker(id) {
   return w;
 }
 async function boot() {
-  $("model").insertAdjacentHTML("beforeend", `<option value="auto">Auto-detect language</option>`);
+  $("model").insertAdjacentHTML("beforeend", `<option value="auto">自动识别语种</option>`);
   for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
   $("model").value = "auto";
   fillLangs();
@@ -508,16 +569,16 @@ function getModel(i) {
   let done; const p = new Promise(r => done = r); loading[M.file] = { p, done };
   (async () => {
     const dl = $("dl"); dl.hidden = false;
-    const show = (a, b) => dl.innerHTML = `Downloading the ${esc(M.name)} model… <progress value="${a}" max="${b || 1}"></progress> ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`;
+    const show = (a, b) => dl.innerHTML = `正在下载「${esc(M.name)}」模型… <progress value="${a}" max="${b || 1}"></progress> ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`;
     try {
       const r = await fetchModelFile(BASE + M.file);
       const total = +r.headers.get("content-length") || M.mb * 1e6, rd = r.body.getReader(), parts = [];
       let got = 0; show(0, total);
       for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; show(got, total); }
-      dl.innerHTML = `Loading the ${esc(M.name)} model…`;
+      dl.innerHTML = `正在加载「${esc(M.name)}」模型…`;
       const buf = await gunzip(await new Blob(parts).arrayBuffer());
       worker.postMessage({ type: "model", file: M.file, buf }, [buf]);
-    } catch (err) { dl.innerHTML = `Could not download ${esc(BASE + M.file)}: ${esc(err.message)}`; }
+    } catch (err) { dl.innerHTML = `无法下载模型 ${esc(M.file)}：${esc(err.message)}`; }
   })();
   return p;
 }
@@ -538,7 +599,7 @@ const frozenEl = document.createElement("span"), openEl = document.createElement
 tailEl.className = "tail";
 function show() {
   const out = $("out");
-  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span>'; return; }
+  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">转写结果会显示在这里。<br>点击「录音」开始说话，或把音频 / 视频文件拖到页面上。</span>'; return; }
   if (!out.contains(frozenEl)) { out.innerHTML = ""; out.append(frozenEl, openEl, tailEl); }
   openEl.innerHTML = (frozen.length && openW.length && !openW[0].join ? " " : "") + spans(openW);
   tailEl.innerHTML = tail.length ? ((frozen.length || openW.length) && !tail[0].join ? " " : "") + spans(tail) : "";
@@ -561,11 +622,11 @@ function onWorker(ev) {
   const m = ev.data;
   if (m.type === "ready") {
     ready = true; ["mic", "model", "lang", "clear", "file"].forEach(id => $(id).disabled = false);
-    status(`Ready${m.threads > 1 ? ` (${m.threads} threads)` : ""}. The speech model downloads when you first use it (about 31 MB).`);
+    status(`就绪${m.threads > 1 ? ` · ${m.threads} 线程` : ""} · 选好语种即可录音，未内置的语种首次使用会自动下载模型`);
   } else if (m.type === "loaded") {
     loaded[m.file] = true; $("dl").hidden = true; loading[m.file].done();
   } else if (m.type === "error") {
-    status("Error: " + esc(m.text));
+    status("出错：" + esc(m.text));
   } else if (m.type === "events") {
     if (m.reset) { paras[paras.length - 1].length = 0; openW = []; tail = []; renderFrozen(); }  // in place: rec.para stays this array
     for (const e of m.ev) {
@@ -577,9 +638,9 @@ function onWorker(ev) {
     }
     show();
   } else if (m.type === "progress") {
-    status(`Transcribing… <progress value="${m.done}" max="1"></progress> ${(100 * m.done).toFixed(0)}%`);
+    status(`转写中… <progress value="${m.done}" max="1"></progress> ${(100 * m.done).toFixed(0)}%`);
   } else if (m.type === "filedone") {
-    status(`Done (${esc(langName(m.lang))}): ${(1 / m.rtf).toFixed(1)}× faster than real time on this device. Click a word to play from it.`);
+    status(`完成（${esc(langName(m.lang))}）· 速度 ${(1 / m.rtf).toFixed(1)}× 实时 · 点任意词可从该处播放`);
     busy(false);
   }
 }
@@ -655,8 +716,8 @@ const likeliest = r => r.top.find(t => t.lang in MODEL_OF && t.p >= 0.1) || null
 // tinylid's last answer: its top 5 languages, the speech it heard, and whether that counted
 function showLid(r, sec, minP) {
   const el = $("lid"); el.hidden = false;
-  el.textContent = `tinylid, ${sec.toFixed(1)} s of speech: ` + r.top.map(t => `${t.lang} ${Math.round(100 * t.p)}%`).join(" · ")
-    + (r.p >= minP && r.lang !== "other" ? "" : `  (not sure: needs ${Math.round(100 * minP)}%)`);
+  el.textContent = `语种识别 · ${sec.toFixed(1)} 秒语音：` + r.top.map(t => `${NAMES[t.lang] || t.lang} ${Math.round(100 * t.p)}%`).join(" · ")
+    + (r.p >= minP && r.lang !== "other" ? "" : `（不太确定，需要 ${Math.round(100 * minP)}%）`);
 }
 
 
@@ -668,7 +729,7 @@ $("mic").onclick = async () => {
   const mi = auto() ? MODEL_OF[startLang] : +$("model").value;
   busy(true);
   try {
-    if (!loaded[MODELS[mi].file]) status("Downloading the model…");
+    if (!loaded[MODELS[mi].file]) status("正在下载模型…");
     await getModel(mi);
     recAudio = [];
     newPara();  // a new recording, a new paragraph
@@ -684,10 +745,10 @@ $("mic").onclick = async () => {
           raw = false; heard = 0;
           closeMic(recording);
           openMic(false, onChunk).then(m => { if (recording?.rec === rec) Object.assign(recording, m); else closeMic(m); })
-            .catch(err => status("Microphone: " + esc(err.message)));
+            .catch(err => status("麦克风：" + esc(err.message)));
         } else if (heard < 2 * 16000 + x.length) {
           const t = recording.stream.getAudioTracks()[0], st = t?.getSettings?.() || {};
-          status(`No sound from the microphone "${esc(t?.label || "default")}" (${st.sampleRate || recording.ctx.sampleRate} Hz, peak ${peak ? (20 * Math.log10(peak)).toFixed(0) + " dBFS" : "exactly 0"}): it may be muted, or not the input you speak into.`);
+          status(`麦克风「${esc(t?.label || "默认")}」没有收到声音（${st.sampleRate || recording.ctx.sampleRate} Hz，峰值 ${peak ? (20 * Math.log10(peak)).toFixed(0) + " dBFS" : "0"}）：可能被静音了，或者不是你在说话的那个输入设备。`);
         }
       }
       recAudio.push(x.slice()); worker.postMessage({ type: "audio", x }, [x.buffer]);
@@ -696,9 +757,9 @@ $("mic").onclick = async () => {
     const { stream, ctx } = await openMic(true, onChunk);
     worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()) });
     recording = { stream, ctx, rec };
-    $("mic").disabled = false; $("mic").textContent = "■ Stop"; $("mic").classList.add("on");
-    status(auto() ? `Listening… (${esc(langName(startLang))}, detecting the language)` : "Listening…");
-  } catch (err) { busy(false); status("Microphone: " + esc(err.message)); }
+    $("mic").disabled = false; $("mic").textContent = "停止"; $("mic").classList.add("on");
+    status(auto() ? `正在聆听…（${esc(langName(startLang))}，自动识别语种中）` : "正在聆听…");
+  } catch (err) { busy(false); status("麦克风：" + esc(err.message)); }
 };
 // one detection at a time, at 1, 2 and 5 s of speech (pauses do not count); a sure answer that is not the current language switches
 // (the model downloads if needed; the recording so far is replayed into it)
@@ -714,12 +775,12 @@ function autoStep(rec) {
     if (!r) return;
     if (!r.sure) return;  // not sure: keep going (the next check hears more; at Stop the likeliest may be taken)
     if (!(r.lang in MODEL_OF)) {
-      if (recording?.rec === rec) status(`Listening… this sounds like ${esc(langName(r.lang))} (${Math.round(100 * r.p)}%), which no model recognizes yet; staying with ${esc(langName(rec.lang))}`);
+      if (recording?.rec === rec) status(`正在聆听… 听起来像「${esc(langName(r.lang))}」（${Math.round(100 * r.p)}%），暂无对应模型，继续用「${esc(langName(rec.lang))}」`);
       return;
     }
     if (r.lang === rec.lang) {
       rec.confirmed = true; saveLang(r.lang);
-      if (recording?.rec === rec) status(`Listening… ${esc(langName(r.lang))} (detected, ${Math.round(100 * r.p)}%)`);
+      if (recording?.rec === rec) status(`正在聆听… ${esc(langName(r.lang))}（已识别，${Math.round(100 * r.p)}%）`);
       return;
     }
     if (rec.confirmed && r.p < 0.8) return;  // a confirmed language moves only on a clearly surer answer (no ru/uk flip-flop)
@@ -749,14 +810,14 @@ async function finalCheck(rec) {
 }
 async function switchTo(rec, r, sure = true) {
   const mi = MODEL_OF[r.lang];
-  if (recording?.rec === rec) status(`Listening… switching to ${esc(langName(r.lang))} (${Math.round(100 * r.p)}%)${loaded[MODELS[mi].file] ? "" : ", downloading its model"}`);
+  if (recording?.rec === rec) status(`正在聆听… 切换到 ${esc(langName(r.lang))}（${Math.round(100 * r.p)}%）${loaded[MODELS[mi].file] ? "" : "，正在下载模型"}`);
   await getModel(mi);
   if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile
   rec.lang = r.lang; rec.file = MODELS[mi].file;
   const live = recording?.rec === rec;
   worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live });
-  const what = `${esc(langName(r.lang))} (${sure ? "detected" : "likeliest, not sure"}, ${Math.round(100 * r.p)}%)`;
-  status(live ? `Listening… ${what}` : `Done: ${what}`);
+  const what = `${esc(langName(r.lang))}（${sure ? "已识别" : "最可能，不太确定"}，${Math.round(100 * r.p)}%）`;
+  status(live ? `正在聆听… ${what}` : `完成：${what}`);
 }
 // The microphone at the device's own rate (a 16 kHz AudioContext on a 48 kHz input gives silence on some setups),
 // resampled to 16 kHz in the worklet (linear interpolation over a 3-tap average), 40 ms pieces to onChunk.
@@ -785,8 +846,8 @@ function stopMic() {
   closeMic(r);
   if (auto() && r.rec && !r.rec.cleared) finalCheck(r.rec);
   worker.postMessage({ type: "stop" });
-  $("mic").textContent = "● Record"; $("mic").classList.remove("on"); busy(false);
-  status("Stopped.");
+  $("mic").textContent = "录音"; $("mic").classList.remove("on"); busy(false);
+  status("已停止。");
   $("save").hidden = !recAudio.length;
   // the recording becomes playable: click a word to hear it from there, words light up as it plays
   const pi = r.rec ? paras.indexOf(r.rec.para) : -1;
@@ -818,10 +879,10 @@ $("save").onclick = () => {
     fr.onload = () => {
       const s = String(fr.result || ""), i = s.indexOf(",");
       window.tinyasrSaveWav(name, i >= 0 ? s.slice(i + 1) : s)
-        .then(p => status("Saved to " + esc(p)))
-        .catch(e => status("Save failed: " + esc(e && e.message ? e.message : String(e))));
+        .then(p => status("已保存到：" + esc(p)))
+        .catch(e => status("保存失败：" + esc(e && e.message ? e.message : String(e))));
     };
-    fr.onerror = () => status("Save failed: could not read the recording");
+    fr.onerror = () => status("保存失败：无法读取录音");
     fr.readAsDataURL(b);
     return;
   }
@@ -842,7 +903,7 @@ async function transcribeFile(f) {
   busy(true);
   try {
     const mi = +$("model").value;
-    status(`Decoding ${esc(f.name)}…`);
+    status(`正在解码 ${esc(f.name)}…`);
     const tmp = new AudioContext(), dec = await tmp.decodeAudioData(await f.arrayBuffer()); tmp.close();
     const off = new OfflineAudioContext(1, Math.ceil(dec.duration * 16000), 16000);
     const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
@@ -861,23 +922,24 @@ async function transcribeFile(f) {
         if (r?.sure) break;
       }
       let mi2;
-      if (r?.sure && r.lang in MODEL_OF) { L = r.lang; mi2 = MODEL_OF[L]; saveLang(L); status(`Detected ${esc(langName(L))} (${Math.round(100 * r.p)}%)…`); }
+      if (r?.sure && r.lang in MODEL_OF) { L = r.lang; mi2 = MODEL_OF[L]; saveLang(L); status(`识别到语种：${esc(langName(L))}（${Math.round(100 * r.p)}%）…`); }
       else {
         // not sure: the likeliest, unless that is little more than a guess (LID_MOVE) and there is a remembered language
         const t = first && !first.sure ? likeliest(first) : null;
-        if (t && (t.p >= LID_MOVE || !savedLang())) { L = t.lang; mi2 = MODEL_OF[L]; status(`Language not clear; using the likeliest, ${esc(langName(L))} (${Math.round(100 * t.p)}%)…`); }
-        else { L = lastLang(); mi2 = MODEL_OF[L]; status(r?.sure ? `This sounds like ${esc(langName(r.lang))}, which no model recognizes yet; using ${esc(langName(L))}…` : `Language not clear; using ${esc(langName(L))}…`); }
+        if (t && (t.p >= LID_MOVE || !savedLang())) { L = t.lang; mi2 = MODEL_OF[L]; status(`语种不太确定，按最可能的 ${esc(langName(L))}（${Math.round(100 * t.p)}%）处理…`); }
+        else { L = lastLang(); mi2 = MODEL_OF[L]; status(r?.sure ? `听起来像 ${esc(langName(r.lang))}，暂无对应模型，改用 ${esc(langName(L))}…` : `语种不太确定，改用 ${esc(langName(L))}…`); }
       }
       file = MODELS[mi2].file;
       await getModel(mi2);
     } else await getModel(mi);
-    status("Transcribing…");
+    status("转写中…");
     worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);
-  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }
+  } catch (err) { busy(false); status("无法解码该文件：" + esc(err.message)); }
 }
 $("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[0]);
-document.addEventListener("dragover", ev => ev.preventDefault());
-document.addEventListener("drop", ev => { ev.preventDefault(); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
+document.addEventListener("dragover", ev => { ev.preventDefault(); document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", ev => { if (!ev.relatedTarget) document.body.classList.remove("dragging"); });
+document.addEventListener("drop", ev => { ev.preventDefault(); document.body.classList.remove("dragging"); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
 $("clear").onclick = clearText;
 $("out").addEventListener("click", ev => {
   const w = ev.target.closest(".w.click"); if (!w) return;
@@ -903,7 +965,7 @@ if (!self.crossOriginIsolated && window.isSecureContext && "serviceWorker" in na
     if (!tried) location.reload();
   }).catch(err => console.warn("sw.js:", err));
 }
-boot().catch(err => status("Failed to start: " + esc(err.message)));
+boot().catch(err => status("启动失败：" + esc(err.message)));
 </script>
 <script>
 /* Desktop shell self-test: only runs when the shell sets window.__TINYASR_SELFTEST
@@ -962,8 +1024,8 @@ boot().catch(err => status("Failed to start: " + esc(err.message)));
     try {
       var ready = await waitFor(function () {
         var t = byId('status') ? byId('status').textContent : '';
-        if (/^Ready/.test(t)) return t;
-        if (/^Failed to start/.test(t)) return 'FAIL:' + t;
+        if (/^就绪/.test(t)) return t;
+        if (/^启动失败/.test(t)) return 'FAIL:' + t;
         return null;
       }, 120000);
       if (!ready || ready.indexOf('FAIL:') === 0) {
@@ -974,9 +1036,9 @@ boot().catch(err => status("Failed to start: " + esc(err.message)));
 
       var sel = byId('model'), idx = -1;
       for (var i = 0; i < sel.options.length; i++) {
-        if (sel.options[i].textContent.indexOf('English, Russian, Ukrainian') >= 0) { idx = i; break; }
+        if (sel.options[i].value === '0') { idx = i; break; }  // MODELS[0] = 英语 / 俄语 / 乌克兰语
       }
-      if (idx < 0) { finish({ ok: false, error: 'english model option missing', info: info() }); return; }
+      if (idx < 0) { finish({ ok: false, error: 'model option 0 missing', info: info() }); return; }
       sel.value = sel.options[idx].value;
       sel.dispatchEvent(new Event('change'));
       var langSel = byId('lang');
@@ -991,8 +1053,8 @@ boot().catch(err => status("Failed to start: " + esc(err.message)));
 
       var done = await waitFor(function () {
         var t = byId('status') ? byId('status').textContent : '';
-        if (/^Error:/.test(t)) return 'FAIL:' + t;
-        return /^Done/.test(t) ? t : null;
+        if (/^出错/.test(t)) return 'FAIL:' + t;
+        return /^完成/.test(t) ? t : null;
       }, 300000);
       var outEl = byId('out');
       var out = outEl ? outEl.innerText.trim() : '';

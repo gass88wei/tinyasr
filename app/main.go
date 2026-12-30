@@ -30,7 +30,8 @@ var webAssets embed.FS
 var version = "dev"
 
 const (
-	appTitle = "tinyasr"
+	appTitle       = "tinyasr"
+	appWindowTitle = "tinyasr 本地语音识别"
 	// Models live in the official Hugging Face mirror of the tinyasr repo
 	// (TelegramMessenger/TinyASR, same files as the GitHub repo's models/).
 	// The revision is pinned so sha256 checks stay valid.
@@ -84,7 +85,7 @@ func main() {
 
 	w := webview.New(*debug)
 	defer w.Destroy()
-	w.SetTitle(appTitle)
+	w.SetTitle(appWindowTitle)
 	w.SetSize(1100, 860, webview.HintNone)
 
 	if err := w.Bind("tinyasrSaveWav", saveWav); err != nil {
