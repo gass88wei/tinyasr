@@ -89,7 +89,7 @@ jobs:
           mkdir -p "$STAGE/web" "$STAGE/models"
           cp dist/tinyasr-app "$STAGE/tinyasr-app"
           cp app/web/index.html "$STAGE/web/index.html"
-          cp web/tinyasr-relaxed.wasm web/tinyasr-mt.wasm web/tinyasr-mt-relaxed.wasm "$STAGE/web/"
+          cp web/tinyasr.wasm web/tinyasr-relaxed.wasm web/tinyasr-mt.wasm web/tinyasr-mt-relaxed.wasm "$STAGE/web/"
           cp packaging/README.txt "$STAGE/README.txt"
           cp LICENSE "$STAGE/LICENSE"
           ls -lh "$STAGE" "$STAGE/web"
@@ -137,6 +137,7 @@ jobs:
           STAGE="bundle/${BUNDLE_NAME}"
           test -x "$STAGE/tinyasr-app"
           test -s "$STAGE/web/index.html"
+          test -s "$STAGE/web/tinyasr.wasm"
           test -s "$STAGE/web/tinyasr-relaxed.wasm"
           test -s "$STAGE/web/tinyasr-mt.wasm"
           test -s "$STAGE/web/tinyasr-mt-relaxed.wasm"
@@ -213,6 +214,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/verify-binary.sh" "$B/tinyasr-app"
           bash "$GITHUB_WORKSPACE/scripts/verify-models.sh" "$B/models"
           test -s "$B/web/index.html"
+          test -s "$B/web/tinyasr.wasm"
           test -s "$B/web/tinyasr-relaxed.wasm"
           test -s "$B/web/tinyasr-mt.wasm"
           test -s "$B/web/tinyasr-mt-relaxed.wasm"
@@ -243,7 +245,7 @@ jobs:
           ## 包内容
 
           - `tinyasr-app`：Go + WebKitGTK 窗口程序（内嵌官方 tinyasr 网页）
-          - `web/`：页面与 WebAssembly 引擎（tinyasr-relaxed / tinyasr-mt / tinyasr-mt-relaxed）
+          - `web/`：页面与 WebAssembly 引擎（tinyasr / tinyasr-relaxed / tinyasr-mt / tinyasr-mt-relaxed）
           - `models/`：中文、英语+俄语+乌克兰语、日语、韩语、粤语模型（共约 190 MB），以及 Silero VAD、tinylid、tinypar
 
           ## 说明
