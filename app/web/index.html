@@ -977,7 +977,7 @@ boot().catch(err => status("Failed to start: " + esc(err.message)));
         if (sel.options[i].textContent.indexOf('English, Russian, Ukrainian') >= 0) { idx = i; break; }
       }
       if (idx < 0) { finish({ ok: false, error: 'english model option missing', info: info() }); return; }
-      sel.value = String(idx);
+      sel.value = sel.options[idx].value;
       sel.dispatchEvent(new Event('change'));
       var langSel = byId('lang');
       if (langSel && Array.prototype.some.call(langSel.options, function (o) { return o.value === 'en'; })) {
