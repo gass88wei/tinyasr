@@ -1,0 +1,263 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUNDLE_NAME: tinyasr-linux-x64
+  HF_MODEL_REV: 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
+  MODEL_BASE: https://hf-mirror.com/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models
+  MODEL_BASE_FALLBACK: https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models
+
+jobs:
+  lint:
+    name: Lint workflows (actionlint)
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            .github
+
+      - name: Download actionlint
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint -version
+
+      - name: Lint build workflow
+        run: /tmp/actionlint -color .github/workflows/build.yml
+
+  build:
+    name: Build bundle (main / PR / manual)
+    # tag push 只做发布：复用 main 最新成功构建的产物，不重复构建
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            app
+            scripts
+            packaging
+            web
+            LICENSE
+
+      - name: Install system deps (GTK3, WebKitGTK 4.1 headers, Xvfb for smoke test)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev xvfb bubblewrap
+          pkg-config --modversion webkit2gtk-4.1 gtk+-3.0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache-dependency-path: app/go.sum
+
+      - name: Build Go desktop shell
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cd app
+          go mod verify
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o ../dist/tinyasr-app .
+          cd ..
+          ls -lh dist/tinyasr-app
+
+      - name: Guard Go binary (GLIBC <= 2.35, links webkit2gtk-4.1 + gtk3)
+        run: bash scripts/verify-binary.sh dist/tinyasr-app
+
+      - name: "Stage bundle: app + page + wasm"
+        run: |
+          set -euo pipefail
+          STAGE="bundle/${BUNDLE_NAME}"
+          mkdir -p "$STAGE/web" "$STAGE/models"
+          cp dist/tinyasr-app "$STAGE/tinyasr-app"
+          cp app/web/index.html "$STAGE/web/index.html"
+          cp web/tinyasr-relaxed.wasm web/tinyasr-mt.wasm web/tinyasr-mt-relaxed.wasm "$STAGE/web/"
+          cp packaging/README.txt "$STAGE/README.txt"
+          cp LICENSE "$STAGE/LICENSE"
+          ls -lh "$STAGE" "$STAGE/web"
+
+      - name: Download bundled models (HF mirror, sha256-pinned)
+        run: |
+          set -euo pipefail
+          M="bundle/${BUNDLE_NAME}/models"
+          files=(
+            zh.tzf.gz en-ru-uk.tzf.gz ja.tzf.gz ko.tzf.gz yue.tzf.gz
+            silero_vad.onnx.gz tinylid.bin.gz tinypar.tpar.gz
+          )
+          pids=()
+          for f in "${files[@]}"; do
+            (
+              curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$M/$f" "${MODEL_BASE}/$f" \
+                || curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$M/$f" "${MODEL_BASE_FALLBACK}/$f"
+            ) &
+            pids+=($!)
+          done
+          fail=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || fail=1
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::some model files failed to download"
+            exit 1
+          fi
+          ls -lh "$M"
+
+      - name: Verify model weights against pinned sha256
+        run: bash scripts/verify-models.sh "bundle/${BUNDLE_NAME}/models"
+
+      - name: Fetch self-test audio (whisper.cpp JFK sample, 16 kHz mono)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 --retry-delay 3 -o "bundle/${BUNDLE_NAME}/selftest.wav" \
+            https://raw.githubusercontent.com/ggerganov/whisper.cpp/master/samples/jfk.wav
+          ls -l "bundle/${BUNDLE_NAME}/selftest.wav"
+          test "$(stat -c%s "bundle/${BUNDLE_NAME}/selftest.wav")" -gt 100000
+
+      - name: Pack release tarball + checksum
+        run: |
+          set -euo pipefail
+          STAGE="bundle/${BUNDLE_NAME}"
+          test -x "$STAGE/tinyasr-app"
+          test -s "$STAGE/web/index.html"
+          test -s "$STAGE/web/tinyasr-relaxed.wasm"
+          test -s "$STAGE/web/tinyasr-mt.wasm"
+          test -s "$STAGE/web/tinyasr-mt-relaxed.wasm"
+          test -s "$STAGE/models/zh.tzf.gz"
+          test -s "$STAGE/models/en-ru-uk.tzf.gz"
+          mkdir -p out
+          tar -C bundle -czf "out/${BUNDLE_NAME}.tar.gz" "$BUNDLE_NAME"
+          (cd out && sha256sum "${BUNDLE_NAME}.tar.gz" > "${BUNDLE_NAME}.tar.gz.sha256")
+          ls -lh out
+
+      - name: End-to-end smoke test on the packed tarball (extract -> window + wasm ASR)
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d)
+          tar -xzf "out/${BUNDLE_NAME}.tar.gz" -C "$WORK"
+          cd "$WORK/${BUNDLE_NAME}"
+          xvfb-run -a ./tinyasr-app --selftest | tee /tmp/selftest.log
+          grep -q '^SELFTEST_OK ' /tmp/selftest.log
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-linux-x64
+          path: out/*
+          retention-days: 14
+
+  release:
+    name: Publish release from latest green main build (no rebuild)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: scripts
+
+      - name: Locate latest successful main build and verify it matches this tag
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+            --branch main --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::error::找不到 main 上成功的构建，请先把 main 推上去并等 Build & Release 跑绿"
+            exit 1
+          fi
+          BUILD_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq '.head_sha')
+          if [ "$BUILD_SHA" != "${{ github.sha }}" ]; then
+            echo "::error::最新 main 构建 (${BUILD_SHA}) 与 tag 指向的提交 (${{ github.sha }}) 不一致：请在构建通过的同一个提交上打 tag"
+            exit 1
+          fi
+          echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "复用 run ${RUN_ID} 的产物（提交 ${BUILD_SHA:0:7}），不重复构建"
+
+      - name: Download bundle artifact from main build (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: tinyasr-linux-x64
+          run-id: ${{ steps.find.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: release-assets
+
+      - name: Re-verify release artifact (tarball checksum + binary guards + model sha256)
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c "${BUNDLE_NAME}.tar.gz.sha256"
+          WORK=$(mktemp -d)
+          tar -xzf "${BUNDLE_NAME}.tar.gz" -C "$WORK"
+          B="$WORK/${BUNDLE_NAME}"
+          bash "$GITHUB_WORKSPACE/scripts/verify-binary.sh" "$B/tinyasr-app"
+          bash "$GITHUB_WORKSPACE/scripts/verify-models.sh" "$B/models"
+          test -s "$B/web/index.html"
+          test -s "$B/web/tinyasr-relaxed.wasm"
+          test -s "$B/web/tinyasr-mt.wasm"
+          test -s "$B/web/tinyasr-mt-relaxed.wasm"
+          test -s "$B/README.txt"
+          test -s "$B/LICENSE"
+          echo "release artifact verified"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<'EOF'
+          tinyasr 桌面版：Go + WebKitGTK 原生窗口，直接加载官方 web 页面（WebAssembly 推理），内置中文 / 英语 / 日语 / 韩语 / 粤语模型与 VAD、语种识别、分段模型，解压即用，无需本地安装任何依赖。
+
+          ## 下载与运行
+
+          ```bash
+          tar -xzf tinyasr-linux-x64.tar.gz
+          cd tinyasr-linux-x64
+          ./tinyasr-app
+          ```
+
+          - 仅面向 Linux x86_64 桌面，需要系统自带 GTK 3 与 WebKitGTK 4.1（绝大多数桌面发行版已预装）
+          - 音频、文字只在本机处理，不会上传
+          - 可选自检：`./tinyasr-app --selftest-ui`（窗口与页面）、`./tinyasr-app --selftest`（端到端识别）
+
+          ## 包内容
+
+          - `tinyasr-app`：Go + WebKitGTK 窗口程序（内嵌官方 tinyasr 网页）
+          - `web/`：页面与 WebAssembly 引擎（tinyasr-relaxed / tinyasr-mt / tinyasr-mt-relaxed）
+          - `models/`：中文、英语+俄语+乌克兰语、日语、韩语、粤语模型（共约 190 MB），以及 Silero VAD、tinylid、tinypar
+
+          ## 说明
+
+          - 内置 5 种语言模型；其余 70 多种语言的模型第一次使用时自动从 hf-mirror.com（Hugging Face 镜像）下载并缓存到 ~/.local/share/tinyasr/models，之后离线可用
+          - 官方页面功能：录音 / 文件转写与拖拽、自动语种识别、词级时间轴、标点与段落切分
+          - 保存录音写入系统下载目录（界面会显示完整路径）
+          - 模型与代码遵循 Apache License 2.0（见包内 LICENSE）
+          - 校验：`sha256sum -c tinyasr-linux-x64.tar.gz.sha256`
+          EOF
+          )
+          gh release create "${{ github.ref_name }}" \
+            "release-assets/${BUNDLE_NAME}.tar.gz" \
+            "release-assets/${BUNDLE_NAME}.tar.gz.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "tinyasr 桌面版 ${{ github.ref_name }}" \
+            --notes "$NOTES"
