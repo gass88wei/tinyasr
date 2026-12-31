@@ -140,6 +140,8 @@ jobs:
           grep -q 'tinyasrSaveSrt' "$STAGE/web/index.html"
           grep -q 'tinyasrCopy' "$STAGE/web/index.html"
           grep -q 'buildSrt' "$STAGE/web/index.html"
+          grep -q 'tinyasrPickFile' "$STAGE/web/index.html"
+          grep -q 'tinyasrOpenLocalPath' "$STAGE/web/index.html"
           test -s "$STAGE/web/tinyasr.wasm"
           test -s "$STAGE/web/tinyasr-relaxed.wasm"
           test -s "$STAGE/web/tinyasr-mt.wasm"
@@ -220,6 +222,8 @@ jobs:
           grep -q 'tinyasrSaveSrt' "$B/web/index.html"
           grep -q 'tinyasrCopy' "$B/web/index.html"
           grep -q 'buildSrt' "$B/web/index.html"
+          grep -q 'tinyasrPickFile' "$B/web/index.html"
+          grep -q 'tinyasrOpenLocalPath' "$B/web/index.html"
           test -s "$B/web/tinyasr.wasm"
           test -s "$B/web/tinyasr-relaxed.wasm"
           test -s "$B/web/tinyasr-mt.wasm"
@@ -259,10 +263,11 @@ jobs:
           - 内置 5 种语言模型；其余 70 多种语言的模型第一次使用时自动从 hf-mirror.com（Hugging Face 镜像）下载并缓存到 ~/.local/share/tinyasr/models，之后离线可用
           - 官方页面功能：录音 / 文件转写与拖拽、自动语种识别、词级时间轴、标点与段落切分
           - 全中文界面：按钮、状态、语种识别、模型与语种名称均为中文，深色主题、自定义下拉框与进度条、拖拽高亮
-          - 新增：`Ctrl+A` 开始 / 停止录音，停止后自动把识别文本复制到系统剪贴板
-          - 新增：音频 / 视频文件可直接拖到整页转写（拖动时全屏提示），也可点「选择文件…」
-          - 新增：「导出 SRT」按停顿、句末标点与每行宽度切成字幕条，保存带时间轴的 `.srt`；「复制文本」手动复制
-          - 保存录音与导出的 SRT 写入系统下载目录（界面会显示完整路径）
+          - `Ctrl+A` 开始 / 停止录音，停止后自动把识别文本复制到系统剪贴板；静音 3 秒也会自动停止并复制
+          - 开始新一段录音前自动清空上一段结果，多段识别不再混在一起
+          - 音频 / 视频文件可直接拖到窗口任意位置转写（原生 GTK 层接收，不再被 WebKitGTK 当成页面导航）；「选择文件…」走原生文件选择框
+          - 「导出 SRT」按停顿、句末标点与每行宽度切成字幕条，保存带时间轴的 `.srt`；来自音频 / 视频文件的字幕保存在原文件所在文件夹，录音导出的字幕保存在下载目录
+          - 保存录音写入系统下载目录（界面会显示完整路径），同名文件自动加 -1、-2
           - 界面文件 `web/index.html` 若比 `tinyasr-app` 新会优先使用，方便直接改解压包里的页面
           - 模型与代码遵循 Apache License 2.0（见包内 LICENSE）
           - 校验：`sha256sum -c tinyasr-linux-x64.tar.gz.sha256`

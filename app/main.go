@@ -67,10 +67,40 @@ func main() {
 		log.Fatalf("定位程序目录失败: %v", err)
 	}
 
+	// --selftest also checks that an SRT exported for a local source file is
+	// written next to that file (not into ~/Downloads). Put a copy of the
+	// sample audio into its own temporary folder for that.
+	localSrcDir := ""
+	cleanupLocalSrc := func() {
+		if localSrcDir != "" {
+			_ = os.RemoveAll(localSrcDir)
+			localSrcDir = ""
+		}
+	}
+	if mode == "full" {
+		data, err := os.ReadFile(filepath.Join(baseDir, "selftest.wav"))
+		if err != nil {
+			fmt.Printf("SELFTEST_FAIL read selftest.wav: %v\n", err)
+			os.Exit(1)
+		}
+		dir, err := os.MkdirTemp("", "tinyasr-selftest-src-")
+		if err != nil {
+			fmt.Printf("SELFTEST_FAIL temp dir: %v\n", err)
+			os.Exit(1)
+		}
+		localSrcDir = dir
+		if err := os.WriteFile(filepath.Join(dir, "jfk.wav"), data, 0o644); err != nil {
+			cleanupLocalSrc()
+			fmt.Printf("SELFTEST_FAIL write local source: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	a := newApp(baseDir)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/models/", a.handleModel)
+	mux.HandleFunc("/local", a.handleLocal)
 	mux.HandleFunc("/", a.handleStatic)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -101,6 +131,39 @@ func main() {
 	if err := w.Bind("tinyasrClipboardText", clipboardText); err != nil {
 		log.Fatalf("绑定读取剪贴板回调失败: %v", err)
 	}
+	if err := w.Bind("tinyasrPickFile", func() (interface{}, error) {
+		p, err := pickMediaFile(w.Window())
+		if err != nil {
+			return nil, err
+		}
+		if p == "" { // cancelled
+			return nil, nil
+		}
+		info, err := registerLocalSource(p)
+		if err != nil {
+			return nil, err
+		}
+		return info, nil
+	}); err != nil {
+		log.Fatalf("绑定选择文件回调失败: %v", err)
+	}
+	if err := w.Bind("tinyasrOpenLocalPath", func(path string) (localInfo, error) {
+		return registerLocalSource(path)
+	}); err != nil {
+		log.Fatalf("绑定本地文件回调失败: %v", err)
+	}
+	if err := w.Bind("tinyasrClearSource", func() {
+		localSources.clearCurrent()
+	}); err != nil {
+		log.Fatalf("绑定清除来源回调失败: %v", err)
+	}
+
+	// Native window hooks: reject navigation away from the app origin, accept
+	// media files dropped on the window, and evaluate JS from drop callbacks.
+	pageEval = func(js string) {
+		w.Dispatch(func() { w.Eval(js) })
+	}
+	installDesktopHooks(w.Window(), ln.Addr().(*net.TCPAddr).Port)
 
 	var (
 		reportMu sync.Mutex
@@ -117,7 +180,11 @@ func main() {
 		}); err != nil {
 			log.Fatalf("绑定自检回调失败: %v", err)
 		}
-		w.Init(fmt.Sprintf("window.__TINYASR_SELFTEST=%q;", mode))
+		init := fmt.Sprintf("window.__TINYASR_SELFTEST=%q;", mode)
+		if localSrcDir != "" {
+			init += fmt.Sprintf("window.__TINYASR_LOCAL_PATH=%q;", filepath.Join(localSrcDir, "jfk.wav"))
+		}
+		w.Init(init)
 		go func() {
 			time.Sleep(360 * time.Second)
 			fmt.Println("SELFTEST_FAIL timeout waiting for page report")
@@ -137,22 +204,43 @@ func main() {
 			os.Exit(1)
 		}
 		var res struct {
-			OK      bool   `json:"ok"`
-			Error   string `json:"error"`
-			SrtPath string `json:"srtPath"`
+			OK       bool   `json:"ok"`
+			Error    string `json:"error"`
+			SrtPath  string `json:"srtPath"`
+			SrtLocal string `json:"srtLocalPath"`
 		}
 		if err := json.Unmarshal([]byte(payload), &res); err != nil || !res.OK {
+			cleanupLocalSrc()
 			fmt.Printf("SELFTEST_FAIL %s\n", payload)
 			os.Exit(1)
 		}
-		// The page reports the path of the SRT it exported; make sure the file
-		// really exists on disk and is a subtitle file with timecodes.
+		// The page reports the paths of the SRT files it exported; make sure
+		// they really exist on disk, are timecoded subtitle files, and that
+		// the one exported for a local source file sits in that file's folder.
 		if mode == "full" {
 			if err := checkSrtFile(res.SrtPath); err != nil {
+				cleanupLocalSrc()
 				fmt.Printf("SELFTEST_FAIL srt: %v (payload: %s)\n", err, payload)
 				os.Exit(1)
 			}
+			if err := checkSrtFile(res.SrtLocal); err != nil {
+				cleanupLocalSrc()
+				fmt.Printf("SELFTEST_FAIL srt next to source: %v (payload: %s)\n", err, payload)
+				os.Exit(1)
+			}
+			if filepath.Dir(res.SrtLocal) != localSrcDir {
+				cleanupLocalSrc()
+				fmt.Printf("SELFTEST_FAIL srt folder %s != source folder %s (payload: %s)\n",
+					filepath.Dir(res.SrtLocal), localSrcDir, payload)
+				os.Exit(1)
+			}
+			if filepath.Base(res.SrtLocal) != "jfk.srt" {
+				cleanupLocalSrc()
+				fmt.Printf("SELFTEST_FAIL srt name %s != jfk.srt (payload: %s)\n", filepath.Base(res.SrtLocal), payload)
+				os.Exit(1)
+			}
 		}
+		cleanupLocalSrc()
 		fmt.Printf("SELFTEST_OK %s\n", payload)
 	}
 }
@@ -422,7 +510,8 @@ func saveWav(name, encoded string) (string, error) {
 	return writeUnique(dir, name, data)
 }
 
-// saveSrt writes an SRT subtitle file into the user's download folder and
+// saveSrt writes an SRT subtitle file next to the source audio/video when the
+// transcript came from a local file, else into the user's download folder, and
 // returns the absolute path. Used by the "导出 SRT" button.
 func saveSrt(name, content string) (string, error) {
 	if strings.TrimSpace(content) == "" {
@@ -438,7 +527,11 @@ func saveSrt(name, content string) (string, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".srt") {
 		name += ".srt"
 	}
-	return writeUnique(downloadDir(), name, []byte(content))
+	dir := downloadDir()
+	if d := localSources.current(); d != "" {
+		dir = d
+	}
+	return writeUnique(dir, name, []byte(content))
 }
 
 // writeUnique writes data to dir/name; on a name clash it adds -1, -2, ...

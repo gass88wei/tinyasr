@@ -125,7 +125,7 @@ progress::-webkit-progress-value { background: linear-gradient(90deg, #6d8bff, #
     <button id="copy" hidden>复制文本</button>
     <button id="srt" hidden>导出 SRT</button>
   </section>
-  <div id="hint"><kbd>Ctrl</kbd>+<kbd>A</kbd> 开始 / 停止录音，结束后自动复制识别文本 · 也可把音频 / 视频文件拖到页面上转写，并导出带时间轴的 SRT 字幕</div>
+  <div id="hint"><kbd>Ctrl</kbd>+<kbd>A</kbd> 开始 / 停止录音，停止或静音 3 秒后自动复制识别文本 · 把音频 / 视频文件拖到页面上转写，导出的 SRT 保存在原文件旁边</div>
   <div id="dl" hidden></div>
   <div id="status">正在加载…</div>
   <div id="lid" hidden></div>
@@ -877,6 +877,9 @@ function showLid(r, sec, minP) {
 $("model").onchange = fillLangs;
 async function startMic() {
   fileMode = false; $("player").style.display = "none"; $("save").hidden = true;
+  // 开始新一段录音前清空上一段的结果（上一段已复制到剪贴板），避免两段文字混在一起
+  clearText();
+  if (typeof window.tinyasrClearSource === "function") { try { window.tinyasrClearSource(); } catch (e) {} }
   srtBase = "tinyasr-" + stamp();
   const startLang = auto() ? lastLang() : null;
   const mi = auto() ? MODEL_OF[startLang] : +$("model").value;
@@ -888,9 +891,28 @@ async function startMic() {
     newPara();  // a new recording, a new paragraph
     const rec = { lang: startLang, file: MODELS[mi].file, step: 0, busy: false, done: false, para: paras[paras.length - 1] };
     let peak = 0, heard = 0, raw = true;
+    // 静音自动停止：连续 3 秒没有声音（且这轮已经说过至少 0.4 秒）就停止并复制文本
+    let noiseDb = -65, voicedMs = 0, silentMs = 0, autoStopSent = false;
     const onChunk = x => {
       for (const v of x) peak = Math.max(peak, Math.abs(v));
       heard += x.length;
+      if (!autoStopSent && recording && recording.rec === rec) {
+        let sum = 0;
+        for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+        const db = 20 * Math.log10(Math.max(Math.sqrt(sum / x.length), 1e-6));
+        if (db < noiseDb) noiseDb = db; else noiseDb = Math.min(db, noiseDb + 0.04);
+        const voicing = db > Math.max(-48, noiseDb + 9);
+        const ms = x.length / 16;
+        if (voicing) { voicedMs += ms; silentMs = 0; } else if (voicedMs >= 400) silentMs += ms;
+        if (voicedMs >= 400 && silentMs >= 3000) {
+          autoStopSent = true;
+          autoCopyReason = "静音 3 秒";
+          pendingAutoCopy = true;
+          stopMic();
+          scheduleAutoCopy();
+          return;
+        }
+      }
       // 2 s of (near) zeros from the raw microphone: some setups only deliver sound with the browser's own processing
       // (gain control etc.); reopen it that way and keep recording. Still zeros: say which input it is.
       if (heard >= 2 * 16000 && peak < 0.001 && recording?.rec === rec) {
@@ -911,7 +933,7 @@ async function startMic() {
     worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()) });
     recording = { stream, ctx, rec };
     $("mic").disabled = false; $("mic").textContent = "停止"; $("mic").classList.add("on");
-    status(auto() ? `正在聆听…（${esc(langName(startLang))}，自动识别语种中）` : "正在聆听…");
+    status(auto() ? `正在聆听…（${esc(langName(startLang))}，自动识别语种中；静音 3 秒自动停止）` : "正在聆听…（静音 3 秒自动停止）");
   } catch (err) { busy(false); status("麦克风：" + esc(err.message)); }
 }
 function toggleMic() {
@@ -920,7 +942,7 @@ function toggleMic() {
 }
 $("mic").onclick = toggleMic;
 // Ctrl+A：开始 / 停止录音；停止后自动把识别文本复制到系统剪贴板
-let pendingAutoCopy = false, autoCopyTimer = 0, finalizing = 0;
+let pendingAutoCopy = false, autoCopyTimer = 0, finalizing = 0, autoCopyReason = "Ctrl+A";
 function scheduleAutoCopy() {
   clearTimeout(autoCopyTimer);
   autoCopyTimer = setTimeout(function () {
@@ -928,7 +950,7 @@ function scheduleAutoCopy() {
     const st = $("status").textContent || "";
     if (finalizing > 0 || $("mic").disabled || /正在下载|切换到|转写中|正在加载/.test(st)) { scheduleAutoCopy(); return; }
     pendingAutoCopy = false;
-    copyAll("已通过 Ctrl+A 复制到剪贴板");
+    copyAll(autoCopyReason === "静音 3 秒" ? "已自动停止（静音 3 秒）并复制到剪贴板" : "已通过 Ctrl+A 复制到剪贴板");
   }, 700);
 }
 document.addEventListener("keydown", function (ev) {
@@ -937,6 +959,7 @@ document.addEventListener("keydown", function (ev) {
   ev.preventDefault();
   if (ev.repeat) return;
   if (recording) {
+    autoCopyReason = "Ctrl+A";
     pendingAutoCopy = true;
     stopMic();
     scheduleAutoCopy();
@@ -1083,10 +1106,34 @@ $("save").onclick = () => {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 
+const AUDIO_EXT = ["mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "wma", "aif", "aiff", "amr", "weba", "mka"];
+const VIDEO_EXT = ["mp4", "m4v", "mkv", "mov", "avi", "flv", "webm", "ts", "mts", "m2ts", "3gp", "mpg", "mpeg", "wmv", "ogv", "rmvb", "rm"];
+function mediaKind(name, type) {
+  const t = String(type || "").toLowerCase();
+  if (t.startsWith("audio/")) return "audio";
+  if (t.startsWith("video/")) return "video";
+  const ext = String(name || "").toLowerCase().split(".").pop();
+  if (AUDIO_EXT.indexOf(ext) >= 0) return "audio";
+  if (VIDEO_EXT.indexOf(ext) >= 0) return "video";
+  return "";
+}
+function mediaMime(name) {
+  const ext = String(name || "").toLowerCase().split(".").pop();
+  const map = {
+    mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac",
+    ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", wma: "audio/x-ms-wma",
+    webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mkv: "video/x-matroska",
+    mov: "video/quicktime", avi: "video/x-msvideo", flv: "video/x-flv", ts: "video/mp2t",
+    mpg: "video/mpeg", mpeg: "video/mpeg", wmv: "video/x-ms-wmv", ogv: "video/ogg", "3gp": "video/3gpp"
+  };
+  return map[ext] || "";
+}
+
 async function transcribeFile(f) {
   if (!ready) return;
   if ($("file").disabled) { status("正在处理中，请等当前任务完成…"); return; }
-  if (f.type && !f.type.startsWith("audio/") && !f.type.startsWith("video/")) {
+  const kind = mediaKind(f.name, f.type);
+  if (!kind) {
     status("只支持音频 / 视频文件：" + esc(f.name)); return;
   }
   if (recording) stopMic();
@@ -1094,7 +1141,7 @@ async function transcribeFile(f) {
   srtBase = baseName(f.name);
   const pl = $("player"); pl.src = URL.createObjectURL(f); pl.style.display = "block"; pl.dataset.p = "0";
   paraSrc[0] = pl.src;
-  const video = f.type.startsWith("video");
+  const video = kind === "video";
   pl.style.height = video ? "" : "54px"; pl.style.background = video ? "#000" : "transparent";
   busy(true);
   try {
@@ -1136,29 +1183,88 @@ $("file").onchange = () => {
   const f = $("file").files[0];
   if (f) { transcribeFile(f); $("file").value = ""; }
 };
+
+// ---- 本地文件：经桌面壳选择或拖入（/local 同源读取） ----
+// 壳把本地文件的路径注册成 /local?id=...，页面 fetch 成 Blob 再交给 transcribeFile。
+// 这样页面拿到的是原文件名，Go 侧也记住了原文件目录，导出的 SRT 会落在原文件旁边。
+async function openLocalInfo(info) {
+  if (!info || !info.url) return;
+  if (!ready || $("file").disabled) return;  // 正在处理中：重复的拖入事件直接忽略
+  try {
+    document.body.classList.remove("dragging");
+    status("正在读取 " + esc(info.name || "文件") + "…");
+    const resp = await fetch(info.url);
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const blob = await resp.blob();
+    const f = new File([blob], info.name || "audio", { type: mediaMime(info.name) || blob.type || "" });
+    transcribeFile(f);
+  } catch (e) {
+    status("无法读取文件：" + esc(errText(e)));
+  }
+}
+// 桌面壳（Go/GTK）把拖入的文件或 decide-policy 拦下的 file:// 导航交到这里
+window.tinyasrOpenLocal = function (info) { openLocalInfo(info); };
+window.tinyasrDragHover = function (on) { document.body.classList.toggle("dragging", !!on); };
+// 「选择文件…」：桌面壳里走 GTK 文件选择框（能拿到完整路径）；网页环境退回原生 input
+$("filebtn").addEventListener("click", ev => {
+  if (typeof window.tinyasrPickFile !== "function") return;
+  ev.preventDefault();
+  if (!ready || $("file").disabled) return;
+  status("选择音频或视频文件…");
+  window.tinyasrPickFile().then(info => {
+    if (info && info.url) openLocalInfo(info);
+    else status("已取消选择文件。");
+  }).catch(e => status("选择文件失败：" + esc(errText(e))));
+});
+
+// ---- 拖拽（页面兜底）：捕获阶段监听，避免 WebKit 把文件当页面导航 ----
 function isFileDrag(ev) {
   const dt = ev.dataTransfer; if (!dt) return false;
   const t = dt.types || [];
-  for (let i = 0; i < t.length; i++) if (t[i] === "Files") return true;
+  for (let i = 0; i < t.length; i++) if (t[i] === "Files" || t[i] === "text/uri-list") return true;
   return false;
 }
-document.addEventListener("dragover", ev => {
+let dragDepth = 0;
+window.addEventListener("dragenter", ev => {
+  if (!isFileDrag(ev)) return;
+  ev.preventDefault();
+  dragDepth++;
+  document.body.classList.add("dragging");
+}, true);
+window.addEventListener("dragover", ev => {
   if (!isFileDrag(ev)) return;
   ev.preventDefault();
   try { ev.dataTransfer.dropEffect = "copy"; } catch (e) {}
   document.body.classList.add("dragging");
-});
-document.addEventListener("dragleave", ev => {
-  if (!ev.relatedTarget || ev.clientX <= 0 || ev.clientY <= 0 || ev.clientX >= innerWidth || ev.clientY >= innerHeight) {
-    document.body.classList.remove("dragging");
-  }
-});
-document.addEventListener("drop", ev => {
+}, true);
+window.addEventListener("dragleave", ev => {
+  if (!isFileDrag(ev) && !document.body.classList.contains("dragging")) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.body.classList.remove("dragging");
+}, true);
+window.addEventListener("drop", ev => {
   ev.preventDefault();
+  ev.stopPropagation();
+  dragDepth = 0;
   document.body.classList.remove("dragging");
-  const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-  if (f) transcribeFile(f);
-});
+  if (!ready || $("file").disabled) return;
+  const dt = ev.dataTransfer;
+  const f = dt && dt.files && dt.files[0];
+  if (f) { transcribeFile(f); return; }
+  // WebKitGTK 拖入文件时 dataTransfer.files 可能为空、只有 text/uri-list：交给 Go 读本地文件
+  let uris = [];
+  try { uris = String(dt && dt.getData ? dt.getData("text/uri-list") || "" : "").split(/\r?\n/); } catch (e) {}
+  for (const u of uris) {
+    const s = u.trim();
+    if (!s || s.charAt(0) === "#" || s.indexOf("file://") !== 0) continue;
+    let p = "";
+    try { p = decodeURIComponent(new URL(s).pathname); } catch (e) { continue; }
+    if (p && typeof window.tinyasrOpenLocalPath === "function") {
+      window.tinyasrOpenLocalPath(p).then(openLocalInfo).catch(e => status("无法读取文件：" + esc(errText(e))));
+      return;
+    }
+  }
+}, true);
 $("clear").onclick = clearText;
 $("out").addEventListener("click", ev => {
   const w = ev.target.closest(".w.click"); if (!w) return;
@@ -1190,8 +1296,10 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
 /* Desktop shell self-test: only runs when the shell sets window.__TINYASR_SELFTEST
    (see app/main.go: --selftest / --selftest-ui). The report goes back to the
    shell through the tinyasrReport binding. It exercises the real user paths:
-   drop a file -> transcribe -> export SRT (tinyasrSaveSrt) -> copy text
-   (tinyasrCopy) -> read the clipboard back -> save the WAV. */
+   1) drop a file -> transcribe -> export SRT (tinyasrSaveSrt, download folder)
+      -> copy text (tinyasrCopy) -> read the clipboard back -> save the WAV;
+   2) open a local source file through the shell (tinyasrOpenLocalPath ->
+      /local?id=...) -> transcribe -> export SRT (must land next to the source). */
 (function () {
   var mode = window.__TINYASR_SELFTEST;
   if (!mode) return;
@@ -1213,17 +1321,19 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       return sleep(250).then(step);
     })();
   }
+  function statusText() { var st = byId('status'); return st ? st.textContent : ''; }
   function info() {
-    var st = byId('status');
     return {
       mode: mode,
       title: document.title,
-      status: st ? st.textContent : '',
+      status: statusText(),
       crossOriginIsolated: !!self.crossOriginIsolated,
       sharedArrayBuffer: typeof SharedArrayBuffer === 'function',
       hardwareConcurrency: navigator.hardwareConcurrency || 0,
       modelOptions: byId('model') ? byId('model').options.length : 0,
       langOptions: byId('lang') ? byId('lang').options.length : 0,
+      pickBinding: typeof window.tinyasrPickFile === 'function',
+      openLocalBinding: typeof window.tinyasrOpenLocalPath === 'function',
       controlsEnabled: ['mic', 'model', 'lang', 'file', 'clear'].every(function (id) {
         var e = byId(id);
         return e && !e.disabled;
@@ -1241,10 +1351,17 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       fr.readAsDataURL(b);
     });
   }
+  function jfkOk(text) {
+    var low = String(text || '').toLowerCase();
+    return low.indexOf('ask not') >= 0 || (low.indexOf('country') >= 0 && low.indexOf('fellow') >= 0);
+  }
+  function srtHeadOk(head) {
+    return /^1\n\d\d:\d\d:\d\d,\d\d\d --> \d\d:\d\d:\d\d,\d\d\d\n/.test(head) && head.indexOf('-->') > 0;
+  }
   (async function () {
     try {
       var ready = await waitFor(function () {
-        var t = byId('status') ? byId('status').textContent : '';
+        var t = statusText();
         if (/^就绪/.test(t)) return t;
         if (/^启动失败/.test(t)) return 'FAIL:' + t;
         return null;
@@ -1271,13 +1388,13 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       if (!resp.ok) { finish({ ok: false, error: 'selftest.wav HTTP ' + resp.status, info: info() }); return; }
       var audioBlob = await resp.blob();
 
-      // 1) 走真实拖拽入口：构造 drop 事件把文件送进页面
+      // 1) 走页面拖拽入口：构造 drop 事件把文件送进页面（兜底路径）
       var file = new File([audioBlob], 'selftest-audio.wav', { type: 'audio/wav' });
       var dropEv = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(dropEv, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
-      document.dispatchEvent(dropEv);
+      window.dispatchEvent(dropEv);
       await sleep(500);
-      var afterDrop = byId('status') ? byId('status').textContent : '';
+      var afterDrop = statusText();
       var dropStarted = !/^就绪/.test(afterDrop);
       if (!dropStarted) {
         finish({ ok: false, error: 'drop event did not start transcription', status: afterDrop, info: info() });
@@ -1285,17 +1402,16 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       }
 
       var done = await waitFor(function () {
-        var t = byId('status') ? byId('status').textContent : '';
+        var t = statusText();
         if (/^出错/.test(t)) return 'FAIL:' + t;
         return /^完成/.test(t) ? t : null;
       }, 300000);
       var outEl = byId('out');
       var out = outEl ? outEl.innerText.trim() : '';
       var words = outEl ? outEl.querySelectorAll('.w').length : 0;
-      var low = out.toLowerCase();
-      var textOk = low.indexOf('ask not') >= 0 || (low.indexOf('country') >= 0 && low.indexOf('fellow') >= 0);
+      var textOk = jfkOk(out);
 
-      // 2) 导出 SRT（按钮 -> tinyasrSaveSrt -> 下载目录里的文件）
+      // 2) 导出 SRT（拖入的页面兜底路径没有源目录，写到下载目录）
       var srtBtn = byId('srt'), srtShown = !!(srtBtn && !srtBtn.hidden);
       var srtPath = '', srtStatus = '', srtHead = '', srtErr = '';
       try {
@@ -1304,13 +1420,13 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       try {
         if (srtBtn) srtBtn.click();
         srtStatus = await waitFor(function () {
-          var t = byId('status') ? byId('status').textContent : '';
+          var t = statusText();
           return /^已保存 SRT|^保存 SRT 失败/.test(t) ? t : null;
         }, 15000) || '';
         if (srtStatus.indexOf('已保存 SRT：') === 0) srtPath = srtStatus.slice('已保存 SRT：'.length);
         else srtErr = srtErr || ('srt status: ' + srtStatus);
       } catch (e) { srtErr = srtErr || String(e); }
-      var srtOk = srtShown && !!srtPath && /^1\n\d\d:\d\d:\d\d,\d\d\d --> \d\d:\d\d:\d\d,\d\d\d\n/.test(srtHead) && srtHead.indexOf('-->') > 0;
+      var srtOk = srtShown && !!srtPath && srtHeadOk(srtHead);
 
       // 3) 复制文本 -> tinyasrCopy -> 从系统剪贴板读回比对
       var copyBtn = byId('copy'), copyShown = !!(copyBtn && !copyBtn.hidden);
@@ -1319,7 +1435,7 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       try {
         if (copyBtn) copyBtn.click();
         copyStatus = await waitFor(function () {
-          var t = byId('status') ? byId('status').textContent : '';
+          var t = statusText();
           return /^已复制到剪贴板|^复制失败/.test(t) ? t : null;
         }, 10000) || '';
         if (typeof window.tinyasrClipboardText === 'function') clip = String(await window.tinyasrClipboardText());
@@ -1336,8 +1452,41 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
         saved = await window.tinyasrSaveWav('tinyasr-selftest-' + Date.now() + '.wav', b64);
       } catch (e) { saveErr = e && e.message ? e.message : String(e); }
 
+      // 5) 本地源文件路径：tinyasrOpenLocalPath -> /local?id=... -> 转写 -> SRT 存到源文件同目录
+      var localPath = window.__TINYASR_LOCAL_PATH || '';
+      var localInfo = null, localErr = '', done2 = null, text2Ok = false;
+      var srtLocalPath = '', srtLocalStatus = '', srtLocalHead = '', srtLocalErr = '';
+      try {
+        if (!localPath) throw new Error('window.__TINYASR_LOCAL_PATH missing');
+        if (typeof window.tinyasrOpenLocalPath !== 'function') throw new Error('tinyasrOpenLocalPath binding missing');
+        localInfo = await window.tinyasrOpenLocalPath(localPath);
+        if (!localInfo || !localInfo.url) throw new Error('tinyasrOpenLocalPath returned no url');
+        openLocalInfo(localInfo);
+        await sleep(300);
+        done2 = await waitFor(function () {
+          var t = statusText();
+          if (/^(出错|无法读取文件|只支持|无法解码|选择文件失败)/.test(t)) return 'FAIL:' + t;
+          return /^完成/.test(t) ? t : null;
+        }, 300000);
+        if (!done2 || done2.indexOf('FAIL:') === 0) throw new Error('second transcription: ' + done2);
+        var out2 = byId('out') ? byId('out').innerText.trim() : '';
+        text2Ok = jfkOk(out2);
+        try { srtLocalHead = window.buildSrt(window.paras || []).slice(0, 400); } catch (e) { srtLocalErr = String(e); }
+        if (srtBtn) srtBtn.click();
+        srtLocalStatus = await waitFor(function () {
+          var t = statusText();
+          return /^已保存 SRT|^保存 SRT 失败/.test(t) ? t : null;
+        }, 15000) || '';
+        if (srtLocalStatus.indexOf('已保存 SRT：') === 0) srtLocalPath = srtLocalStatus.slice('已保存 SRT：'.length);
+        else srtLocalErr = srtLocalErr || ('srt status: ' + srtLocalStatus);
+      } catch (e) { localErr = e && e.message ? e.message : String(e); }
+      var srtLocalOk = !!srtLocalPath && srtHeadOk(srtLocalHead);
+      var localDirOk = !!(localInfo && localInfo.dir && srtLocalPath &&
+        srtLocalPath.indexOf(localInfo.dir + '/') === 0);
+
       finish({
-        ok: !!ready && !!done && done.indexOf('FAIL:') !== 0 && textOk && srtOk && clipOk && !!saved,
+        ok: !!ready && !!done && done.indexOf('FAIL:') !== 0 && textOk && srtOk && clipOk && !!saved &&
+          !localErr && !!done2 && done2.indexOf('FAIL:') !== 0 && text2Ok && srtLocalOk && localDirOk,
         mode: mode,
         info: info(),
         dropStarted: dropStarted,
@@ -1357,7 +1506,19 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
         clipHead: clip.slice(0, 120),
         copyError: copyErr,
         saved: saved,
-        saveError: saveErr
+        saveError: saveErr,
+        localPath: localPath,
+        localUrl: localInfo ? localInfo.url : '',
+        localDir: localInfo ? localInfo.dir : '',
+        localError: localErr,
+        done2: done2,
+        text2Ok: text2Ok,
+        srtLocalPath: srtLocalPath,
+        srtLocalStatus: srtLocalStatus,
+        srtLocalOk: srtLocalOk,
+        srtLocalDirOk: localDirOk,
+        srtLocalHead: srtLocalHead,
+        srtLocalError: srtLocalErr
       });
     } catch (e) {
       finish({ ok: false, error: e && e.stack ? String(e.stack) : String(e), info: info() });
