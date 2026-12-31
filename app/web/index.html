@@ -76,6 +76,18 @@ label.file input { display: none; }
 #out::-webkit-scrollbar-track { background: transparent; }
 body.dragging #out { border-color: var(--accent); background: rgba(109,139,255,.07); }
 body.dragging .bar { border-color: rgba(109,139,255,.45); }
+#copy[hidden], #srt[hidden] { display: none; }
+#srt { border-color: rgba(109,139,255,.45); color: #c9d5ff; background: rgba(109,139,255,.10); }
+#srt:hover:not(:disabled) { background: rgba(109,139,255,.20); border-color: rgba(109,139,255,.65); }
+#hint { color: var(--faint); font-size: 12px; line-height: 1.8; margin: 0 2px 12px; }
+#hint kbd { font: 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #c9d5ff;
+  background: rgba(109,139,255,.12); border: 1px solid rgba(109,139,255,.32); border-radius: 5px; padding: 2px 6px; margin: 0 1px; }
+#drop { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(10,12,17,.74); pointer-events: none; }
+#drop > div { border: 2px dashed var(--accent); background: var(--panel); color: var(--text); padding: 26px 36px;
+  border-radius: 16px; font-size: 19px; font-weight: 600; text-align: center; line-height: 1.7; box-shadow: 0 16px 44px rgba(0,0,0,.55); }
+#drop small { display: block; font-weight: 400; font-size: 13px; color: var(--muted); margin-top: 4px; }
+body.dragging #drop { display: flex; }
 .empty { color: var(--faint); font-size: 14px; line-height: 2; }
 .tail { color: var(--muted); }
 .w.click { cursor: pointer; border-radius: 5px; }
@@ -110,13 +122,17 @@ progress::-webkit-progress-value { background: linear-gradient(90deg, #6d8bff, #
     <label class="file" id="filebtn" title="选择音频或视频文件进行转写">选择文件…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
     <button id="clear" disabled>清空</button>
     <button id="save" hidden>保存音频</button>
+    <button id="copy" hidden>复制文本</button>
+    <button id="srt" hidden>导出 SRT</button>
   </section>
+  <div id="hint"><kbd>Ctrl</kbd>+<kbd>A</kbd> 开始 / 停止录音，结束后自动复制识别文本 · 也可把音频 / 视频文件拖到页面上转写，并导出带时间轴的 SRT 字幕</div>
   <div id="dl" hidden></div>
   <div id="status">正在加载…</div>
   <div id="lid" hidden></div>
   <video id="player" controls></video>
-  <div id="out"><span class="empty">转写结果会显示在这里。<br>点击「录音」开始说话，或把音频 / 视频文件拖到页面上。</span></div>
+  <div id="out"><span class="empty">转写结果会显示在这里。<br>按 Ctrl+A 或点击「录音」开始说话；也可以把音频 / 视频文件拖到这里。</span></div>
 </main>
+<div id="drop"><div>松开鼠标开始转写<small>支持音频 / 视频文件，识别结果可导出为带时间轴的 SRT 字幕</small></div></div>
 
 <script id="threads-src" type="text/plain">
 // Each engine has its own memory and helpers: live recognition and language ID can run concurrently.
@@ -515,7 +531,8 @@ function lastLang() {
 function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} }
 
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
-let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
+var paras = [[]];  // var: 自检脚本也读它
+let frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
 const loaded = {}, loading = {};
 
 function fillLangs() {
@@ -599,7 +616,7 @@ const frozenEl = document.createElement("span"), openEl = document.createElement
 tailEl.className = "tail";
 function show() {
   const out = $("out");
-  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">转写结果会显示在这里。<br>点击「录音」开始说话，或把音频 / 视频文件拖到页面上。</span>'; return; }
+  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">转写结果会显示在这里。<br>按 Ctrl+A 或点击「录音」开始说话；也可以把音频 / 视频文件拖到这里。</span>'; return; }
   if (!out.contains(frozenEl)) { out.innerHTML = ""; out.append(frozenEl, openEl, tailEl); }
   openEl.innerHTML = (frozen.length && openW.length && !openW[0].join ? " " : "") + spans(openW);
   tailEl.innerHTML = tail.length ? ((frozen.length || openW.length) && !tail[0].join ? " " : "") + spans(tail) : "";
@@ -610,11 +627,144 @@ function renderFrozen() {
   frozenEl.innerHTML = paras.map((p, i) => p.length ? spans(p, i) : null).filter(x => x !== null).join("\n\n");
 }
 let paraSrc = [null];  // each paragraph's audio (a recording's WAV, a file): clicking its words plays it
+
+// ---- 文本拼装 / SRT 字幕生成 ----
+let srtBase = "";  // 导出字幕的文件名（来源文件名或录音时间）
+function baseName(name) {
+  return String(name || "").replace(/\.[^./\\]+$/, "").replace(/[\\/:*?"<>|]+/g, "_").trim() || "tinyasr";
+}
+function stamp() { return new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-"); }
+// 段落文本：词之间按原页面的空格规则（join=true 的与前词相连），换行词变行尾
+function paraText(p) {
+  let s = "";
+  for (const w of p) {
+    if (!w || typeof w.text !== "string") continue;
+    if (w.text === "\n" || w.text === "\n\n") { if (s && !/\n$/.test(s)) s += "\n"; continue; }
+    if (!s || w.join) s += w.text;
+    else if (/\s$/.test(s)) s += w.text;
+    else s += " " + w.text;
+  }
+  return s.trim();
+}
+function fullText() {
+  return paras.map(paraText).filter(Boolean).join("\n\n").trim();
+}
+function srtTime(sec) {
+  let ms = Math.round((Number(sec) || 0) * 1000);
+  if (ms < 0) ms = 0;
+  const pad = (n, l) => String(n).padStart(l, "0");
+  const h = Math.floor(ms / 3600000); ms -= h * 3600000;
+  const m = Math.floor(ms / 60000); ms -= m * 60000;
+  const sec2 = Math.floor(ms / 1000); ms -= sec2 * 1000;
+  return `${pad(h, 2)}:${pad(m, 2)}:${pad(sec2, 2)},${pad(ms, 3)}`;
+}
+// 中文全角按 2、拉丁按 1 的显示宽度（字幕每行 42 宽，一条最多两行）
+function charW(ch) {
+  const c = ch.codePointAt(0);
+  return (c >= 0x1100 && (c <= 0x115f || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) ||
+    (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) ||
+    (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x20000 && c <= 0x3fffd))) ? 2 : 1;
+}
+function textW(s) { let w = 0; for (const ch of s) w += charW(ch); return w; }
+function wrapSrt(text) {
+  const MAX = 42, out = [];
+  let cur = "", w = 0, lastSpace = -1, lastSpaceW = 0;
+  for (const ch of Array.from(text)) {
+    const cw = charW(ch);
+    if (w + cw > MAX && cur.trim()) {
+      if (lastSpace > 0 && lastSpaceW >= MAX * 0.45) {  // 英文尽量在空格处断行
+        out.push(cur.slice(0, lastSpace).replace(/\s+$/, ""));
+        const tail = cur.slice(lastSpace + 1);
+        cur = tail; w = textW(tail); lastSpace = -1; lastSpaceW = 0;
+      } else {
+        out.push(cur.replace(/\s+$/, ""));
+        cur = ""; w = 0; lastSpace = -1; lastSpaceW = 0;
+      }
+    }
+    if (ch === " " && cur.length) { lastSpace = cur.length; lastSpaceW = w; }
+    cur += ch; w += cw;
+  }
+  if (cur.trim()) out.push(cur.replace(/\s+$/, ""));
+  return out.join("\n");
+}
+// 从全部已定稿的词生成 SRT：按停顿（>0.8 秒）、句子结束标点与单条宽度（两行 × 42）切成字幕条，
+// 时间戳严格递增且不重叠
+function buildSrt(list) {
+  const cues = [], MAXDUR = 7, GAP = 0.8, SENT_MIN = 24;
+  let cue = [], text = "", prevEnd = 0, afterSentence = false;
+  const flush = () => {
+    if (cue.length) {
+      const clean = text.trim();
+      if (clean) {
+        let st = Number(cue[0].start), en = Number(cue[cue.length - 1].end);
+        if (!(st >= 0)) st = 0;
+        if (!(en > st)) en = st + 0.4;
+        if (st < prevEnd) st = prevEnd;
+        if (en < st + 0.3) en = st + 0.3;
+        cues.push({ start: st, end: en, text: wrapSrt(clean) });
+        prevEnd = en;
+      }
+    }
+    cue = []; text = ""; afterSentence = false;
+  };
+  for (const para of list) {
+    for (const w of para) {
+      if (!w || typeof w.text !== "string") continue;
+      if (w.text === "\n" || w.text === "\n\n") { flush(); continue; }
+      const wt = w.text.trim();
+      if (!wt) continue;
+      const add = (cue.length && !w.join ? " " : "") + wt;
+      const gap = cue.length ? Number(w.start) - Number(cue[cue.length - 1].end) : 0;
+      const dur = cue.length ? Number(w.end) - Number(cue[0].start) : 0;
+      if (cue.length && ((afterSentence && textW(text) >= SENT_MIN) || wrapSrt(text + add).split("\n").length > 2 || gap > GAP || dur > MAXDUR)) flush();
+      cue.push(w);
+      text += (cue.length > 1 && !w.join ? " " : "") + wt;
+      afterSentence = /[.!?。！？…；;][)"'”’」』）\]]*$/.test(wt);
+    }
+    flush();
+  }
+  flush();
+  return cues.map((c, i) => (i + 1) + "\n" + srtTime(c.start) + " --> " + srtTime(c.end) + "\n" + c.text + "\n").join("\n");
+}
+function refreshActions() {
+  const has = fullText().length > 0;
+  $("copy").hidden = !has;
+  $("srt").hidden = !has;
+}
+function errText(e) { return e && e.message ? e.message : String(e); }
+async function copyAll(prefix) {
+  const text = fullText();
+  if (!text) { status("还没有可复制的文本"); return false; }
+  try {
+    if (typeof window.tinyasrCopy === "function") await window.tinyasrCopy(text);
+    else if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+    else throw new Error("当前环境不支持写入剪贴板");
+    status((prefix || "已复制到剪贴板") + `（${Array.from(text).length} 字）`);
+    return true;
+  } catch (e) { status("复制失败：" + esc(errText(e))); return false; }
+}
+$("copy").onclick = () => { copyAll("已复制到剪贴板"); };
+$("srt").onclick = () => {
+  const content = buildSrt(paras);
+  if (!content) { status("还没有可导出的字幕"); return; }
+  const name = (srtBase || "tinyasr").trim() + ".srt";
+  if (typeof window.tinyasrSaveSrt === "function") {
+    window.tinyasrSaveSrt(name, content)
+      .then(p => status("已保存 SRT：" + esc(p)))
+      .catch(e => status("保存 SRT 失败：" + esc(errText(e))));
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type: "application/x-subrip;charset=utf-8" }));
+  a.download = name;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  status("已生成字幕：" + esc(name));
+};
 function newPara() { if (paras[paras.length - 1].length) { paras.push([]); paraSrc.push(null); } }
 function clearText() {
   if (recording?.rec) recording.rec.cleared = true;
   paraSrc.forEach(u => u && u.startsWith("blob:") && u !== $("player").src && URL.revokeObjectURL(u));
-  paras = [[]]; paraSrc = [null]; openW = []; tail = []; renderFrozen(); show();
+  paras = [[]]; paraSrc = [null]; openW = []; tail = []; renderFrozen(); show(); refreshActions();
 }
 
 let rtfHint = "";
@@ -636,12 +786,15 @@ function onWorker(ev) {
         const cur = paras[paras.length - 1]; cur.splice(0, cur.length, ...e.words); renderFrozen(); openW = []; tail = [];
       } else if (e.type === "partial") { openW = e.open; tail = e.tail; }
     }
-    show();
+    show(); refreshActions();
+    if (pendingAutoCopy) scheduleAutoCopy();
+  } else if (m.type === "stopped") {
+    if (pendingAutoCopy) scheduleAutoCopy();
   } else if (m.type === "progress") {
     status(`转写中… <progress value="${m.done}" max="1"></progress> ${(100 * m.done).toFixed(0)}%`);
   } else if (m.type === "filedone") {
-    status(`完成（${esc(langName(m.lang))}）· 速度 ${(1 / m.rtf).toFixed(1)}× 实时 · 点任意词可从该处播放`);
-    busy(false);
+    status(`完成（${esc(langName(m.lang))}）· 速度 ${(1 / m.rtf).toFixed(1)}× 实时 · 点任意词可从该处播放 · 可导出 SRT`);
+    busy(false); refreshActions();
   }
 }
 function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); }
@@ -722,9 +875,9 @@ function showLid(r, sec, minP) {
 
 
 $("model").onchange = fillLangs;
-$("mic").onclick = async () => {
-  if (recording) { stopMic(); return; }
+async function startMic() {
   fileMode = false; $("player").style.display = "none"; $("save").hidden = true;
+  srtBase = "tinyasr-" + stamp();
   const startLang = auto() ? lastLang() : null;
   const mi = auto() ? MODEL_OF[startLang] : +$("model").value;
   busy(true);
@@ -760,7 +913,39 @@ $("mic").onclick = async () => {
     $("mic").disabled = false; $("mic").textContent = "停止"; $("mic").classList.add("on");
     status(auto() ? `正在聆听…（${esc(langName(startLang))}，自动识别语种中）` : "正在聆听…");
   } catch (err) { busy(false); status("麦克风：" + esc(err.message)); }
-};
+}
+function toggleMic() {
+  if (recording) { stopMic(); return; }
+  if (ready && !$("mic").disabled) startMic();
+}
+$("mic").onclick = toggleMic;
+// Ctrl+A：开始 / 停止录音；停止后自动把识别文本复制到系统剪贴板
+let pendingAutoCopy = false, autoCopyTimer = 0, finalizing = 0;
+function scheduleAutoCopy() {
+  clearTimeout(autoCopyTimer);
+  autoCopyTimer = setTimeout(function () {
+    if (!pendingAutoCopy) return;
+    const st = $("status").textContent || "";
+    if (finalizing > 0 || $("mic").disabled || /正在下载|切换到|转写中|正在加载/.test(st)) { scheduleAutoCopy(); return; }
+    pendingAutoCopy = false;
+    copyAll("已通过 Ctrl+A 复制到剪贴板");
+  }, 700);
+}
+document.addEventListener("keydown", function (ev) {
+  if (!ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+  if (ev.code !== "KeyA" && String(ev.key).toLowerCase() !== "a") return;
+  ev.preventDefault();
+  if (ev.repeat) return;
+  if (recording) {
+    pendingAutoCopy = true;
+    stopMic();
+    scheduleAutoCopy();
+  } else if (ready && !$("mic").disabled) {
+    pendingAutoCopy = false;
+    clearTimeout(autoCopyTimer);
+    toggleMic();
+  }
+});
 // one detection at a time, at 1, 2 and 5 s of speech (pauses do not count); a sure answer that is not the current language switches
 // (the model downloads if needed; the recording so far is replayed into it)
 function autoStep(rec) {
@@ -791,6 +976,11 @@ function autoStep(rec) {
 // at Stop: tinylid on all the speech of the recording (>= 0.5 s, <= 30 s), unless a check already confirmed the language
 async function finalCheck(rec) {
   if (rec.confirmed || !recAudio.length) return;
+  finalizing++;
+  try { await finalCheckNow(rec); } finally { finalizing--; }
+  if (pendingAutoCopy) scheduleAutoCopy();
+}
+async function finalCheckNow(rec) {
   const n = recAudio.reduce((a, c) => a + c.length, 0), x = new Float32Array(n);
   let k = 0; for (const c of recAudio) { x.set(c, k); k += c.length; }
   const sec = speechOnly(x).length / 16000;
@@ -849,6 +1039,7 @@ function stopMic() {
   $("mic").textContent = "录音"; $("mic").classList.remove("on"); busy(false);
   status("已停止。");
   $("save").hidden = !recAudio.length;
+  refreshActions();
   // the recording becomes playable: click a word to hear it from there, words light up as it plays
   const pi = r.rec ? paras.indexOf(r.rec.para) : -1;
   if (recAudio.length && pi >= 0) {
@@ -894,8 +1085,13 @@ $("save").onclick = () => {
 
 async function transcribeFile(f) {
   if (!ready) return;
+  if ($("file").disabled) { status("正在处理中，请等当前任务完成…"); return; }
+  if (f.type && !f.type.startsWith("audio/") && !f.type.startsWith("video/")) {
+    status("只支持音频 / 视频文件：" + esc(f.name)); return;
+  }
   if (recording) stopMic();
   fileMode = true; clearText(); $("save").hidden = true;
+  srtBase = baseName(f.name);
   const pl = $("player"); pl.src = URL.createObjectURL(f); pl.style.display = "block"; pl.dataset.p = "0";
   paraSrc[0] = pl.src;
   const video = f.type.startsWith("video");
@@ -936,10 +1132,33 @@ async function transcribeFile(f) {
     worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);
   } catch (err) { busy(false); status("无法解码该文件：" + esc(err.message)); }
 }
-$("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[0]);
-document.addEventListener("dragover", ev => { ev.preventDefault(); document.body.classList.add("dragging"); });
-document.addEventListener("dragleave", ev => { if (!ev.relatedTarget) document.body.classList.remove("dragging"); });
-document.addEventListener("drop", ev => { ev.preventDefault(); document.body.classList.remove("dragging"); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  if (f) { transcribeFile(f); $("file").value = ""; }
+};
+function isFileDrag(ev) {
+  const dt = ev.dataTransfer; if (!dt) return false;
+  const t = dt.types || [];
+  for (let i = 0; i < t.length; i++) if (t[i] === "Files") return true;
+  return false;
+}
+document.addEventListener("dragover", ev => {
+  if (!isFileDrag(ev)) return;
+  ev.preventDefault();
+  try { ev.dataTransfer.dropEffect = "copy"; } catch (e) {}
+  document.body.classList.add("dragging");
+});
+document.addEventListener("dragleave", ev => {
+  if (!ev.relatedTarget || ev.clientX <= 0 || ev.clientY <= 0 || ev.clientX >= innerWidth || ev.clientY >= innerHeight) {
+    document.body.classList.remove("dragging");
+  }
+});
+document.addEventListener("drop", ev => {
+  ev.preventDefault();
+  document.body.classList.remove("dragging");
+  const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+  if (f) transcribeFile(f);
+});
 $("clear").onclick = clearText;
 $("out").addEventListener("click", ev => {
   const w = ev.target.closest(".w.click"); if (!w) return;
@@ -970,7 +1189,9 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
 <script>
 /* Desktop shell self-test: only runs when the shell sets window.__TINYASR_SELFTEST
    (see app/main.go: --selftest / --selftest-ui). The report goes back to the
-   shell through the tinyasrReport binding. */
+   shell through the tinyasrReport binding. It exercises the real user paths:
+   drop a file -> transcribe -> export SRT (tinyasrSaveSrt) -> copy text
+   (tinyasrCopy) -> read the clipboard back -> save the WAV. */
 (function () {
   var mode = window.__TINYASR_SELFTEST;
   if (!mode) return;
@@ -1049,7 +1270,19 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       var resp = await fetch('/selftest.wav');
       if (!resp.ok) { finish({ ok: false, error: 'selftest.wav HTTP ' + resp.status, info: info() }); return; }
       var audioBlob = await resp.blob();
-      await transcribeFile(new File([audioBlob], 'selftest.wav', { type: 'audio/wav' }));
+
+      // 1) 走真实拖拽入口：构造 drop 事件把文件送进页面
+      var file = new File([audioBlob], 'selftest-audio.wav', { type: 'audio/wav' });
+      var dropEv = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEv, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+      document.dispatchEvent(dropEv);
+      await sleep(500);
+      var afterDrop = byId('status') ? byId('status').textContent : '';
+      var dropStarted = !/^就绪/.test(afterDrop);
+      if (!dropStarted) {
+        finish({ ok: false, error: 'drop event did not start transcription', status: afterDrop, info: info() });
+        return;
+      }
 
       var done = await waitFor(function () {
         var t = byId('status') ? byId('status').textContent : '';
@@ -1062,6 +1295,41 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       var low = out.toLowerCase();
       var textOk = low.indexOf('ask not') >= 0 || (low.indexOf('country') >= 0 && low.indexOf('fellow') >= 0);
 
+      // 2) 导出 SRT（按钮 -> tinyasrSaveSrt -> 下载目录里的文件）
+      var srtBtn = byId('srt'), srtShown = !!(srtBtn && !srtBtn.hidden);
+      var srtPath = '', srtStatus = '', srtHead = '', srtErr = '';
+      try {
+        srtHead = window.buildSrt(window.paras || []).slice(0, 400);
+      } catch (e) { srtErr = 'buildSrt: ' + String(e); }
+      try {
+        if (srtBtn) srtBtn.click();
+        srtStatus = await waitFor(function () {
+          var t = byId('status') ? byId('status').textContent : '';
+          return /^已保存 SRT|^保存 SRT 失败/.test(t) ? t : null;
+        }, 15000) || '';
+        if (srtStatus.indexOf('已保存 SRT：') === 0) srtPath = srtStatus.slice('已保存 SRT：'.length);
+        else srtErr = srtErr || ('srt status: ' + srtStatus);
+      } catch (e) { srtErr = srtErr || String(e); }
+      var srtOk = srtShown && !!srtPath && /^1\n\d\d:\d\d:\d\d,\d\d\d --> \d\d:\d\d:\d\d,\d\d\d\n/.test(srtHead) && srtHead.indexOf('-->') > 0;
+
+      // 3) 复制文本 -> tinyasrCopy -> 从系统剪贴板读回比对
+      var copyBtn = byId('copy'), copyShown = !!(copyBtn && !copyBtn.hidden);
+      var copyStatus = '', clip = '', copyErr = '', plain = '';
+      try { plain = window.fullText ? window.fullText() : ''; } catch (e) {}
+      try {
+        if (copyBtn) copyBtn.click();
+        copyStatus = await waitFor(function () {
+          var t = byId('status') ? byId('status').textContent : '';
+          return /^已复制到剪贴板|^复制失败/.test(t) ? t : null;
+        }, 10000) || '';
+        if (typeof window.tinyasrClipboardText === 'function') clip = String(await window.tinyasrClipboardText());
+        else copyErr = 'tinyasrClipboardText binding missing';
+      } catch (e) { copyErr = copyErr || String(e); }
+      var clipOk = copyShown && /^已复制到剪贴板/.test(copyStatus) && clip.trim().length > 20 &&
+        clip.trim() === plain.trim() && clip.toLowerCase().indexOf('ask not') >= 0;
+      if (!clipOk && !copyErr) copyErr = 'status=' + copyStatus + ' clip=' + clip.slice(0, 80) + ' plain=' + plain.slice(0, 80);
+
+      // 4) 保存 WAV（原有功能回归）
       var saved = '', saveErr = '';
       try {
         var b64 = await blobToBase64(audioBlob);
@@ -1069,13 +1337,25 @@ boot().catch(err => status("启动失败：" + esc(err.message)));
       } catch (e) { saveErr = e && e.message ? e.message : String(e); }
 
       finish({
-        ok: !!ready && !!done && done.indexOf('FAIL:') !== 0 && textOk && !!saved,
+        ok: !!ready && !!done && done.indexOf('FAIL:') !== 0 && textOk && srtOk && clipOk && !!saved,
         mode: mode,
         info: info(),
+        dropStarted: dropStarted,
         done: done,
         words: words,
         text: out.slice(0, 400),
         textOk: textOk,
+        srtShown: srtShown,
+        srtPath: srtPath,
+        srtOk: srtOk,
+        srtHead: srtHead,
+        srtError: srtErr,
+        copyShown: copyShown,
+        copyOk: clipOk,
+        copyStatus: copyStatus,
+        clipLength: clip.length,
+        clipHead: clip.slice(0, 120),
+        copyError: copyErr,
         saved: saved,
         saveError: saveErr
       });

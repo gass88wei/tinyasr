@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -91,6 +92,15 @@ func main() {
 	if err := w.Bind("tinyasrSaveWav", saveWav); err != nil {
 		log.Fatalf("绑定保存回调失败: %v", err)
 	}
+	if err := w.Bind("tinyasrSaveSrt", saveSrt); err != nil {
+		log.Fatalf("绑定导出字幕回调失败: %v", err)
+	}
+	if err := w.Bind("tinyasrCopy", copyText); err != nil {
+		log.Fatalf("绑定剪贴板回调失败: %v", err)
+	}
+	if err := w.Bind("tinyasrClipboardText", clipboardText); err != nil {
+		log.Fatalf("绑定读取剪贴板回调失败: %v", err)
+	}
 
 	var (
 		reportMu sync.Mutex
@@ -127,12 +137,21 @@ func main() {
 			os.Exit(1)
 		}
 		var res struct {
-			OK    bool   `json:"ok"`
-			Error string `json:"error"`
+			OK      bool   `json:"ok"`
+			Error   string `json:"error"`
+			SrtPath string `json:"srtPath"`
 		}
 		if err := json.Unmarshal([]byte(payload), &res); err != nil || !res.OK {
 			fmt.Printf("SELFTEST_FAIL %s\n", payload)
 			os.Exit(1)
+		}
+		// The page reports the path of the SRT it exported; make sure the file
+		// really exists on disk and is a subtitle file with timecodes.
+		if mode == "full" {
+			if err := checkSrtFile(res.SrtPath); err != nil {
+				fmt.Printf("SELFTEST_FAIL srt: %v (payload: %s)\n", err, payload)
+				os.Exit(1)
+			}
 		}
 		fmt.Printf("SELFTEST_OK %s\n", payload)
 	}
@@ -190,6 +209,12 @@ func newApp(baseDir string) *app {
 	page, err := fs.ReadFile(webAssets, "web/index.html")
 	if err != nil {
 		log.Fatalf("读取内嵌页面失败: %v", err)
+	}
+	// 解压目录里的 web/index.html 比程序二进制新（用户改过页面）时优先用它，
+	// 这样以后改界面不必重新编译；升级二进制后旧目录的过期页面不会盖过内嵌页。
+	if disk, ok := newerDiskPage(webDir); ok {
+		log.Printf("使用磁盘页面 %s", filepath.Join(webDir, "index.html"))
+		page = disk
 	}
 	return &app{
 		baseDir:   baseDir,
@@ -394,6 +419,30 @@ func saveWav(name, encoded string) (string, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".wav") {
 		name += ".wav"
 	}
+	return writeUnique(dir, name, data)
+}
+
+// saveSrt writes an SRT subtitle file into the user's download folder and
+// returns the absolute path. Used by the "导出 SRT" button.
+func saveSrt(name, content string) (string, error) {
+	if strings.TrimSpace(content) == "" {
+		return "", errors.New("没有可导出的字幕内容")
+	}
+	if !strings.Contains(content, "-->") {
+		return "", errors.New("字幕内容不是有效的 SRT")
+	}
+	name = filepath.Base(strings.TrimSpace(name))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "tinyasr.srt"
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".srt") {
+		name += ".srt"
+	}
+	return writeUnique(downloadDir(), name, []byte(content))
+}
+
+// writeUnique writes data to dir/name; on a name clash it adds -1, -2, ...
+func writeUnique(dir, name string, data []byte) (string, error) {
 	path := filepath.Join(dir, name)
 	for i := 1; ; i++ {
 		if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -406,6 +455,55 @@ func saveWav(name, encoded string) (string, error) {
 		return "", fmt.Errorf("写入文件失败: %w", err)
 	}
 	return path, nil
+}
+
+// checkSrtFile verifies an exported subtitle file for --selftest.
+func checkSrtFile(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errors.New("empty path")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	text := string(data)
+	if !strings.Contains(text, "-->") || !strings.Contains(text, "00:00:") {
+		return fmt.Errorf("%s is not a timecoded SRT file", path)
+	}
+	if len(strings.TrimSpace(strings.SplitN(text, "\n", 2)[0])) == 0 {
+		return fmt.Errorf("%s has no cue index", path)
+	}
+	return nil
+}
+
+// newerDiskPage returns web/index.html when it is newer than the running
+// executable (i.e. edited by hand after the build), else nil.
+func newerDiskPage(webDir string) ([]byte, bool) {
+	pagePath := filepath.Join(webDir, "index.html")
+	st, err := os.Stat(pagePath)
+	if err != nil || st.IsDir() {
+		return nil, false
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, false
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	exeSt, err := os.Stat(exe)
+	if err != nil {
+		return nil, false
+	}
+	if !st.ModTime().After(exeSt.ModTime()) {
+		return nil, false
+	}
+	data, err := os.ReadFile(pagePath)
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return nil, false
+	}
+	return data, true
 }
 
 func downloadDir() string {
